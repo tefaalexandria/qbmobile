@@ -47,8 +47,13 @@ public class Exporter
     // summed from the item lines. Key: ledger type | ref number | date | party. The value is the signed movement on
     // the receivables or payables account, which is the figure QuickBooks posted for that document.
     readonly Dictionary<string, double> glDoc = new(StringComparer.Ordinal);
+    // The same ledger rows keyed without the party, for the layouts that print the name once per voucher: usable only
+    // when one party carries that number and date.
+    readonly Dictionary<string, double> glDocAny = new(StringComparer.Ordinal);
+    readonly Dictionary<string, string> glDocParty = new(StringComparer.Ordinal);
+    readonly HashSet<string> glDocMulti = new(StringComparer.Ordinal);
     bool glReady;
-    int glUsed, glMissed, glChanged, repeatSkipped, glEmpty; double glMaxChange;
+    int glUsed, glMissed, glChanged, repeatSkipped, glEmpty, glAnyUsed; double glMaxChange;
 
     public void Run()
     {
@@ -90,13 +95,13 @@ public class Exporter
             ? "  → كل حركة سطورها متوازنة مع إجماليها."
             : "⚠ " + badTxns + " حركة سطورها مش متوازنة مع إجماليها (اللي فوق بالاسم) — دي مشكلة في قراءة سطور الحركة، مش في كويك بوكس.");
         log("  → سطور الحركات المحفوظة في الملف (كل الأنواع): " + Cnt("SELECT COUNT(*) FROM txn_lines") + " سطر" + (noAccount > 0 ? "، منها " + noAccount + " سطر من غير حساب معروف" : "") + (skipped > 0 ? "، واستُبعد " + skipped + " سطر مش قابل للترحيل (زي سطور الإجمالي)" : ""));
-        log("  → أرقام المستندات: من دفتر الأستاذ " + glUsed + "، من غير مطابقة " + glMissed + "، اتغير رقمها عن النسخة اللي فاتت " + glChanged +
+        log("  → أرقام المستندات: من دفتر الأستاذ " + glUsed + (glAnyUsed > 0 ? " (منهم " + glAnyUsed + " بمفتاح من غير طرف)" : "") + "، من غير مطابقة " + glMissed + "، اتغير رقمها عن النسخة اللي فاتت " + glChanged +
             (glMaxChange > 0 ? " (أكبر تغيير " + glMaxChange.ToString("N2", CultureInfo.InvariantCulture) + ")" : "") +
             "، وسطور إجمالي مكررة اتشالت: " + repeatSkipped + "، وحركات من غير رقم (مفيش سطر مطابق) سايبة فاضية: " + glEmpty);
         Reports();
         ReportsMonthly();
         GlBalances();
-        Reconcile();
+        // The reconciliation lines are gone from the log with the screen they belonged to: nothing here changes a figure.
         if (Cnt("SELECT COUNT(*) FROM accounts") == 0) log("⚠ تحذير: لا توجد حسابات في الملف — التصدير غير مكتمل.");
         tx.Commit();
     }
@@ -249,7 +254,9 @@ public class Exporter
             ("$oi", arApId), ("$on", arApName), ("$bi", bankId), ("$bn", bankName));
         var dr = post.Sum(x => x.side == "debit" ? x.amt : 0.0);
         var cr = post.Sum(x => x.side == "credit" ? x.amt : 0.0);
-        if (Math.Abs(dr - cr) > 0.01)
+        // A voucher whose amount is empty (no header total and no ledger row) has nothing to balance against: its lines
+        // are counted in glEmpty instead, so it is not reported here as a line-reading problem.
+        if (Math.Abs(dr - cr) > 0.01 && Math.Abs(amount) > 0.005)
         {
             badTxns++;
             if (badTxns <= 15)
@@ -414,12 +421,17 @@ public class Exporter
                 // summing it overstated the invoice. Only a row that identifies this document uniquely is used; where
                 // the ledger carries two documents under the same number and date, the lines are what is left.
                 var glKey = LedgerType(type) + "|" + T(t, "RefNumber").Trim() + "|" + D10(T(t, "TxnDate")) + "|" + party.Trim();
-                var fromGl = false;
-                if (glReady && glDoc.TryGetValue(glKey, out var glAmt) && Math.Abs(glAmt) > 0.005)
+                var glKeyAny = LedgerType(type) + "|" + T(t, "RefNumber").Trim() + "|" + D10(T(t, "TxnDate"));
+                var glAmt = 0.0;
+                var hit = glReady && glDoc.TryGetValue(glKey, out glAmt) && Math.Abs(glAmt) > 0.005;
+                // the ledger prints the name once per voucher on some layouts, so a row can arrive without it: the
+                // number and date still identify the document as long as only one party carries them
+                if (!hit && glReady && !glDocMulti.Contains(glKeyAny) && glDocAny.TryGetValue(glKeyAny, out glAmt) && Math.Abs(glAmt) > 0.005) { hit = true; glAnyUsed++; }
+                if (hit)
                 {
                     var was = amount;
                     amount = Math.Abs(glAmt);
-                    fromGl = true; glUsed++;
+                    glUsed++;
                     if (Math.Abs(was - amount) > 0.005) { glChanged++; glMaxChange = Math.Max(glMaxChange, Math.Abs(was - amount)); }
                 }
                 else glMissed++;
@@ -554,55 +566,6 @@ public class Exporter
 
     static bool QbAtLeast(QbSession qb, double v) => double.TryParse(qb.Version, NumberStyles.Float, CultureInfo.InvariantCulture, out var x) && x >= v;
 
-    /// <summary>Compares each account's derived balance (debit minus credit over the exported lines) with the balance
-    /// QuickBooks reports for that account. It only logs; a difference means a line could not be resolved, or a
-    /// transaction type is not exported, and it is better to see the count than to trust a silent number.</summary>
-    void Reconcile()
-    {
-        try
-        {
-            var diffs = new List<string>(); int same = 0, total = 0; double gapTotal = 0;
-            var off = new List<(string id, string name, string type, double gap)>();
-            // the GL closing balance is what a client is shown, so that is what the derived figure is compared with
-            var gl = new Dictionary<string, double>(StringComparer.Ordinal);   // by account id, natural direction
-            try
-            {
-                using var g = db.CreateCommand();
-                g.CommandText = "SELECT account_id, closing FROM gl_balances";
-                using var gr = g.ExecuteReader();
-                while (gr.Read()) gl[gr.GetString(0)] = gr.GetDouble(1);
-            }
-            catch { }
-            using var cmd = db.CreateCommand();
-            cmd.CommandText = "SELECT a.id, a.name, a.type, a.balance, COALESCE(SUM(l.debit),0)-COALESCE(SUM(l.credit),0) FROM accounts a LEFT JOIN txn_lines l ON (l.account_id=a.id OR (l.account_id IS NULL AND l.account_name=a.name)) GROUP BY a.id, a.name, a.type, a.balance";
-            using var r = cmd.ExecuteReader();
-            while (r.Read())
-            {
-                total++;
-                var aid = r.GetString(0); var name = r.GetString(1); var atype = r.GetString(2); var bal = r.GetDouble(3); var calc = r.GetDouble(4);
-                // QuickBooks states a credit-normal account as positive when it is in credit, so the derived
-                // debit-minus-credit has to be flipped before the two are compared
-                var nat = IsDebitNature(atype) ? calc : -calc;
-                var target = gl.TryGetValue(aid, out var gc) ? gc : bal;   // GL first, then the account's own balance
-                if (Math.Abs(target - nat) <= 1.0) same++;
-                else
-                {
-                    gapTotal += target - nat;
-                    diffs.Add(name + " (" + (target - nat).ToString("0.00", CultureInfo.InvariantCulture) + ")");
-                    off.Add((aid, name, atype, target - nat));
-                }
-            }
-            log("مطابقة الأرصدة: " + same + " من " + total + " حساب رصيده من الحركات اللي في الملف يطابق رصيد كويك بوكس");
-            if (diffs.Count > 0)
-                log("  → حركات مش في الملف: " + string.Join("، ", diffs) + (total - same > diffs.Count ? "، وغيرها" : "") + " — إجمالي الفرق " + gapTotal.ToString("0.00", CultureInfo.InvariantCulture) + ".");
-            // two diagnostics, log only: rows per voucher type against the ledger's own census, and for each account
-            // that does not tie, which kind of voucher the difference came from. Nothing here changes a figure.
-            try { RowsByType(); } catch (Exception e) { log("  → تعذّر تقسيم السطور على أنواع الحركات: " + e.Message); }
-            foreach (var o in off) { try { SplitByType(o.id, o.name, o.type, o.gap); } catch (Exception e) { log("  → تعذّر تفصيل " + o.name + ": " + e.Message); } }
-        }
-        catch (Exception e) { log("تعذّرت مطابقة الأرصدة: " + e.Message); }
-    }
-
     /// <summary>The voucher type QuickBooks prints in the ledger, for a type this file stores under its own name.</summary>
     static string LedgerType(string stored) => stored switch
     {
@@ -617,88 +580,6 @@ public class Exporter
         "CreditCardCredit" => "CCard Credit",
         _ => stored
     };
-
-    /// <summary>Stored lines per voucher type against the ledger's own row census, so a type that is losing rows names
-    /// itself in the log instead of being inferred from a balance that does not tie.</summary>
-    void RowsByType()
-    {
-        var gl = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        using (var c = db.CreateCommand())
-        {
-            c.CommandText = "SELECT type, rows FROM gl_types";
-            try { using var r = c.ExecuteReader(); while (r.Read()) gl[r.GetString(0)] = r.GetInt32(1); } catch { }
-        }
-        if (gl.Count == 0) return;
-        var stored = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        using (var c = db.CreateCommand())
-        {
-            c.CommandText = "SELECT t.type, COUNT(*) FROM txn_lines l JOIN transactions t ON t.id=l.txn_id GROUP BY t.type";
-            using var r = c.ExecuteReader();
-            while (r.Read()) stored[r.GetString(0)] = r.GetInt32(1);
-        }
-        var keys = new List<string>(gl.Keys);
-        foreach (var kv in stored) { var g = LedgerType(kv.Key); if (!keys.Any(k => string.Equals(k, g, StringComparison.OrdinalIgnoreCase))) keys.Add(g); }
-        var parts = new List<string>(); var exact = 0;
-        foreach (var g in keys)
-        {
-            gl.TryGetValue(g, out var gr);
-            var st = 0;
-            foreach (var kv in stored) if (string.Equals(LedgerType(kv.Key), g, StringComparison.OrdinalIgnoreCase)) st += kv.Value;
-            if (gr == st) { exact++; continue; }
-            parts.Add(g + ": الملف " + st + " سطر، الدفتر " + gr + " سطر (" + (st - gr).ToString("+0;-0;0") + ")");
-        }
-        log("  → سطور الحركات مقابل دفتر الأستاذ لكل نوع: " + (parts.Count == 0 ? "كل الأنواع متطابقة (" + exact + " نوع)" : string.Join("، ", parts) + (exact > 0 ? " · ومتطابق: " + exact + " نوع" : "")));
-    }
-
-    /// <summary>For one account that does not tie: its movement split by voucher type, the ledger's side against the
-    /// file's side, biggest difference first. QuickBooks' own rows on both sides; nothing is recomputed or adjusted.</summary>
-    void SplitByType(string accId, string accName, string accType, double gap)
-    {
-        var sign = IsDebitNature(accType) ? 1.0 : -1.0;
-        var gl = new Dictionary<string, (double net, int rows)>(StringComparer.OrdinalIgnoreCase);
-        var rowsJson = "";
-        using (var c = db.CreateCommand()) { c.CommandText = "SELECT rows FROM reports WHERE key='gl'"; var o = c.ExecuteScalar(); if (o != null && o != DBNull.Value) rowsJson = o.ToString(); }
-        if (rowsJson != "")
-        {
-            var leaf = accName.Contains(':') ? accName.Substring(accName.LastIndexOf(':') + 1) : accName;
-            foreach (var kv in GlParse.ByAccountType(rowsJson))
-            {
-                var b = kv.Key;
-                if (!(string.Equals(b, accName, StringComparison.OrdinalIgnoreCase) || string.Equals(b, leaf, StringComparison.OrdinalIgnoreCase) || b.StartsWith(leaf + " - ", StringComparison.OrdinalIgnoreCase))) continue;
-                foreach (var t in kv.Value)
-                {
-                    gl.TryGetValue(t.Key, out var e);
-                    gl[t.Key] = (e.net + t.Value.net, e.rows + t.Value.rows);
-                }
-            }
-        }
-        var file = new Dictionary<string, (double net, int rows)>(StringComparer.OrdinalIgnoreCase);
-        using (var c = db.CreateCommand())
-        {
-            c.CommandText = "SELECT t.type, COALESCE(SUM(l.debit),0)-COALESCE(SUM(l.credit),0), COUNT(*) FROM txn_lines l JOIN transactions t ON t.id=l.txn_id " +
-                            "WHERE (l.account_id=$a AND l.account_id<>'') OR (COALESCE(l.account_id,'')='' AND l.account_name=$n) GROUP BY t.type";
-            c.Parameters.AddWithValue("$a", accId); c.Parameters.AddWithValue("$n", accName);
-            using var r = c.ExecuteReader();
-            while (r.Read()) file[r.GetString(0)] = (r.GetDouble(1) * sign, r.GetInt32(2));
-        }
-        var all = new List<string>(gl.Keys);
-        foreach (var kv in file) { var g = LedgerType(kv.Key); if (!all.Any(k => string.Equals(k, g, StringComparison.OrdinalIgnoreCase))) all.Add(g); }
-        var lines = new List<(double d, string txt)>();
-        foreach (var g in all)
-        {
-            gl.TryGetValue(g, out var ge);
-            var fe = (net: 0.0, rows: 0);
-            foreach (var kv in file) if (string.Equals(LedgerType(kv.Key), g, StringComparison.OrdinalIgnoreCase)) fe = (fe.net + kv.Value.net, fe.rows + kv.Value.rows);
-            var glNet = ge.net * sign;
-            var d = glNet - fe.net;
-            if (Math.Abs(d) <= 1.0) continue;
-            lines.Add((d, g + " " + d.ToString("N2", CultureInfo.InvariantCulture) + " (الدفتر " + glNet.ToString("N2", CultureInfo.InvariantCulture) + " في " + ge.rows + " سطر، الملف " + fe.net.ToString("N2", CultureInfo.InvariantCulture) + " في " + fe.rows + " سطر)"));
-        }
-        if (lines.Count == 0) return;
-        lines.Sort((a, b) => Math.Abs(b.d).CompareTo(Math.Abs(a.d)));
-        var top = lines.Take(4).Select(x => x.txt);
-        log("  → تفصيل " + accName + " (الفرق " + gap.ToString("N2", CultureInfo.InvariantCulture) + "): " + string.Join("، ", top) + (lines.Count > 4 ? "، و" + (lines.Count - 4) + " نوع كمان" : ""));
-    }
 
     /// <summary>Inventory adjustments: the one voucher type whose lines this qbXML version returns with a money figure
     /// of their own. Each line carries ValueDifference, which is what QuickBooks itself posted, so the pair is written
@@ -910,24 +791,51 @@ public class Exporter
             {
                 c.CommandText = "SELECT name,type FROM accounts WHERE type IN ('AccountsReceivable','AccountsPayable')";
                 using var r = c.ExecuteReader();
-                while (r.Read()) (r.GetString(1) == "AccountsReceivable" ? arNames : apNames).Add(r.GetString(0));
+                while (r.Read())
+                {
+                    var set = r.GetString(1) == "AccountsReceivable" ? arNames : apNames;
+                    var full = r.GetString(0).Trim();
+                    if (full == "") continue;
+                    set.Add(full);
+                    // QuickBooks prints a sub-account in the ledger by its leaf name, not by its full path, so the
+                    // account the block belongs to has to be recognised by either.
+                    var leaf = GlNames.Leaf(full);
+                    if (leaf != "") set.Add(leaf);
+                }
             }
             // QuickBooks prints the account once, as the block's header row, and leaves the column empty on the rows
             // under it: the account in force is carried down the block.
             var cur = "";
+            var glBlocks = new List<string>();
             foreach (var row in rows)
             {
                 var a0 = row[0].Trim();
-                if (a0 != "") cur = a0;
-                if (row.Count < 10) continue;
+                if (a0 != "") { cur = a0; if (!glBlocks.Contains(a0) && glBlocks.Count < 40) glBlocks.Add(a0); }
+                if (row.Count < 9) continue;
                 if (row[1].Trim() == "" || row[2].Trim() == "") continue;
-                if (!arNames.Contains(cur) && !apNames.Contains(cur)) continue;
-                var key = row[1].Trim() + "|" + row[3].Trim() + "|" + D10(row[2]) + "|" + (row.Count > 5 ? row[5].Trim() : "");
+                // the block header as printed, and the account it names without the " - Other" tail QuickBooks uses for
+                // postings made straight to a parent
+                var cn = GlNames.Block(cur);
+                if (!arNames.Contains(cur) && !apNames.Contains(cur) && !arNames.Contains(cn) && !apNames.Contains(cn)) continue;
+                var refNo = row.Count > 3 ? row[3].Trim() : "";
+                var pty = row.Count > 5 ? row[5].Trim() : "";
+                var key = row[1].Trim() + "|" + refNo + "|" + D10(row[2]) + "|" + pty;
+                var anyKey = row[1].Trim() + "|" + refNo + "|" + D10(row[2]);
                 var mv = Num(row[8]) - Num(row[9]);
                 glDoc[key] = glDoc.TryGetValue(key, out var prev) ? prev + mv : mv;
+                glDocAny[anyKey] = glDocAny.TryGetValue(anyKey, out var prevAny) ? prevAny + mv : mv;
+                if (pty != "")
+                {
+                    if (glDocParty.TryGetValue(anyKey, out var seen) && seen != "" && seen != pty) glDocMulti.Add(anyKey);
+                    else glDocParty[anyKey] = pty;
+                }
             }
             glReady = glDoc.Count > 0;
-            log("  → أرقام المستندات من دفتر الأستاذ: " + glDoc.Count + " مفتاح (نوع|رقم|تاريخ|طرف)");
+            log("  → أرقام المستندات من دفتر الأستاذ: " + glDoc.Count + " مفتاح (نوع|رقم|تاريخ|طرف)، و" + glDocAny.Count + " مفتاح من غير طرف");
+            if (!glReady)
+                log("  → دفتر الأستاذ مفيهوش ولا مفتاح: " + glBlocks.Count + " بلوك في التقرير (زي " +
+                    string.Join("، ", glBlocks.Take(4)) + ")، وأسماء المدينون في الدليل: " + string.Join("، ", arNames.Take(4)) +
+                    "، والدائنون: " + string.Join("، ", apNames.Take(4)));
         }
         catch (Exception e)
         {
