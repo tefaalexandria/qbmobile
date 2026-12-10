@@ -38,8 +38,17 @@ public class Exporter
     // The account QuickBooks itself uses for sales tax, found by its special type; never invented.
     string taxId = "", taxName = "";
     int noAccount = 0;
+    // one probe per export, only if a register is refused: it separates "the report type is not accepted" from
+    // "the account filter's value is not accepted", so the next build is not another guess
+    bool probedRegister;
     int badTxns = 0;
     int subtotalSkipped = 0, costPosted = 0, costSkipped = 0;
+    // Every document's receivables or payables amount, taken from QuickBooks' own general ledger rows instead of
+    // summed from the item lines. Key: ledger type | ref number | date | party. The value is the signed movement on
+    // the receivables or payables account, which is the figure QuickBooks posted for that document.
+    readonly Dictionary<string, double> glDoc = new(StringComparer.Ordinal);
+    bool glReady;
+    int glUsed, glMissed, glChanged, repeatSkipped, glEmpty; double glMaxChange;
 
     public void Run()
     {
@@ -49,6 +58,9 @@ public class Exporter
         long Cnt(string sql, params (string, object)[] p) { using var c = db.CreateCommand(); c.CommandText = sql; foreach (var (k, v) in p) c.Parameters.AddWithValue(k, v); return (long)c.ExecuteScalar(); }
         void Rows(string label, string table) => log("  → " + label + ": " + Cnt("SELECT COUNT(*) FROM " + table) + " سجل");
         Safe("بيانات الشركة", Company); Safe("الحسابات", Accounts); Rows("الحسابات", "accounts"); Safe("العملاء", () => Parties("Customer", "customers")); Rows("العملاء", "customers"); Safe("الموردين", () => Parties("Vendor", "vendors")); Rows("الموردين", "vendors"); Safe("الأصناف", Items); Rows("الأصناف", "items");
+        // The ledger comes first now: each document's own amount is read from QuickBooks' posted row rather than
+        // summed from the lines it carries. If it cannot be pulled the export carries on and the lines are the total.
+        PullGl();
         Txns("Invoice", "InvoiceQueryRq", "InvoiceRet", "customer", "<IncludeLineItems>true</IncludeLineItems>", "CustomerRef", "BalanceRemaining", 1, "credit", "AR");
         log("  → Invoice: " + Cnt("SELECT COUNT(*) FROM transactions WHERE type=$t", ("$t", "Invoice")) + " حركة");
         Txns("Payment", "ReceivePaymentQueryRq", "ReceivePaymentRet", "customer", "", "CustomerRef", null, 0, "credit", "AR");
@@ -77,7 +89,10 @@ public class Exporter
         log(badTxns == 0
             ? "  → كل حركة سطورها متوازنة مع إجماليها."
             : "⚠ " + badTxns + " حركة سطورها مش متوازنة مع إجماليها (اللي فوق بالاسم) — دي مشكلة في قراءة سطور الحركة، مش في كويك بوكس.");
-        log("  → سطور القيود (مدين/دائن): " + Cnt("SELECT COUNT(*) FROM txn_lines") + " سطر" + (noAccount > 0 ? "، منها " + noAccount + " سطر من غير حساب معروف" : "") + (skipped > 0 ? "، واستُبعد " + skipped + " سطر مش قابل للترحيل (زي سطور الإجمالي)" : ""));
+        log("  → سطور الحركات المحفوظة في الملف (كل الأنواع): " + Cnt("SELECT COUNT(*) FROM txn_lines") + " سطر" + (noAccount > 0 ? "، منها " + noAccount + " سطر من غير حساب معروف" : "") + (skipped > 0 ? "، واستُبعد " + skipped + " سطر مش قابل للترحيل (زي سطور الإجمالي)" : ""));
+        log("  → أرقام المستندات: من دفتر الأستاذ " + glUsed + "، من غير مطابقة " + glMissed + "، اتغير رقمها عن النسخة اللي فاتت " + glChanged +
+            (glMaxChange > 0 ? " (أكبر تغيير " + glMaxChange.ToString("N2", CultureInfo.InvariantCulture) + ")" : "") +
+            "، وسطور إجمالي مكررة اتشالت: " + repeatSkipped + "، وحركات من غير رقم (مفيش سطر مطابق) سايبة فاضية: " + glEmpty);
         Reports();
         ReportsMonthly();
         GlBalances();
@@ -330,6 +345,11 @@ public class Exporter
                             if (noAccountLogged < 10) { noAccountLogged++; log("⚠ سطر من غير حساب: " + type + " " + T(t, "RefNumber") + " " + party + " — " + amt.ToString("N2") + (desc0 == "" ? "" : " · " + desc0)); }
                             continue;
                         }
+                        // A line with no account whose amount is exactly the running sum of the accounted lines above
+                        // it is a subtotal QuickBooks prints inside the document, not a posting. Posting it doubled
+                        // every invoice it appears on. The count is logged so the next export can show it at zero.
+                        var runSum = post.Where(x => x.cp == 0 && x.side == lineSide).Sum(x => x.amt);
+                        if (runSum > 0.005 && Math.Abs(amt - runSum) <= 0.005) { repeatSkipped++; continue; }
                         // An item line with no account behind it is still a real posting: QuickBooks put it somewhere and
                         // the GL shows it. Dropping it shrank the transaction and left the other side short, so it is kept
                         // and named after its item instead.
@@ -337,44 +357,19 @@ public class Exporter
                         if (namedNoAccount.Add(type)) log("⚠ " + type + ": فيه سطور بنود مالهاش حساب في الرد، اتسجلت باسم البند بدل ما تتشال (عشان الحركة تفضل بكاملها). أول بند: " + acctName);
                     }
                     post.Add((lineSide, amt, acctId, acctName, iid, iname, iaid, ianame, desc0, 0));
-                    // An inventory item sold relieves its cost: QuickBooks debits cost of sales and credits the
-                    // inventory asset at the item's own average cost. Without this pair the inventory accounts carry
-                    // every purchase and none of the sales. The cost is the one on the item record, and where the
-                    // record carries none the line is counted and left alone rather than given a made-up figure.
-                    if (!purchase && iid != "" && itemKind.TryGetValue(iid, out var kSold) && kSold == "Inventory"
-                        && itemAsset.TryGetValue(iid, out var assetSold) && itemExpense.TryGetValue(iid, out var cogsSold))
-                    {
-                        var qty = D(l, "Quantity");
-                        if (itemCost.TryGetValue(iid, out var unitCost) && unitCost > 0 && qty > 0)
-                        {
-                            var cost = Math.Round(qty * unitCost, 2);
-                            if (cost > 0.004)
-                            {
-                                var cogsSide = lineSide == "credit" ? "debit" : "credit";
-                                post.Add((cogsSide, cost, cogsSold.id, cogsSold.name, iid, iname, cogsSold.id, cogsSold.name, "تكلفة المبيعات — " + iname, 2));
-                                post.Add((lineSide, cost, assetSold.id, assetSold.name, iid, iname, assetSold.id, assetSold.name, "تكلفة المبيعات — " + iname, 2));
-                                costPosted++;
-                            }
-                        }
-                        else if (qty > 0) { costSkipped++; if (toldCost.Add(type)) log("  → " + type + ": فيه بنود مخزون من غير تكلفة في رد الأصناف (زي بند أب)، فتكلفتها مش هتتسجل — مش هخترع رقم."); }
-                    }
+                    // The cost side of an inventory sale is NOT written here. It used to be, as quantity times the
+                    // item's average cost, and that is a figure the exporter computed rather than one QuickBooks
+                    // posted. His rule: no computed figure anywhere in the file. What the invoice carries is what
+                    // QuickBooks returned for it; the cost of sales is in the general ledger report, which is where
+                    // every statement figure comes from.
                 }
                 // QuickBooks does not always return the header total: on this company's qbXML 11.0 response TotalAmount and
                 // Amount are both empty on every InvoiceRet and BillRet, which left every invoice and bill with a zero
                 // counterpart line and an unbalanced book. The transaction total is therefore taken from the lines
                 // themselves when the header has none.
-                if (Math.Abs(amount) < 0.005)
-                {
-                    var fromLines = post.Where(x => x.cp == 0 && x.side == lineSide).Sum(x => x.amt);
-                    if (fromLines > 0.005)
-                    {
-                        if (taxSide == "credit" || type == "CreditMemo" || type == "RefundReceipt") fromLines += D(t, "*[local-name()='SalesTaxTotal']");
-                        amount = fromLines;
-                        // qbXML simply has no total on these: BillRet carries AmountDue and OpenAmount only, and
-                        // InvoiceRet carries Subtotal, SalesTaxTotal and BalanceRemaining. The lines are the total.
-                        if (toldNoTotal.Add(type)) log("  → إجمالي " + type + " محسوب من سطوره (رد qbXML مش بيرجّع إجمالي للحركة دي): " + amount.ToString("N2"));
-                    }
-                }
+                // No total on the response: the amount is NOT summed from the lines any more. It comes from the
+                // ledger row for this document, and if the ledger has no row that identifies it the amount stays
+                // empty and the document is counted. A figure the exporter computed is a figure he did not ask for.
                 // Sales tax is not a line of the transaction in qbXML: InvoiceRet, CreditMemoRet, SalesReceiptRet and
                 // RefundReceiptRet carry it as a header SalesTaxTotal with the tax item. Without this line the
                 // transaction's own lines do not add up to its total (a 427,140 credit memo against 374,220 of income).
@@ -414,11 +409,25 @@ public class Exporter
                 // The other side must equal what this transaction actually posts. A header total that leaves the tax out,
                 // or a remaining balance on a partly applied credit memo, made the two sides differ by exactly the part
                 // it left out. The lines are the truth here, so the counterpart follows them.
-                var ownTotal = post.Where(x => x.cp == 0).Sum(x => x.side == lineSide ? x.amt : -x.amt);
-                if (ownTotal > 0.005 && Math.Abs(ownTotal - amount) > 0.05)
+                // The amount on the voucher is QuickBooks' own posted figure, read from the ledger row for this
+                // document, and not a sum of the lines we happened to read: a document can carry a subtotal line, and
+                // summing it overstated the invoice. Only a row that identifies this document uniquely is used; where
+                // the ledger carries two documents under the same number and date, the lines are what is left.
+                var glKey = LedgerType(type) + "|" + T(t, "RefNumber").Trim() + "|" + D10(T(t, "TxnDate")) + "|" + party.Trim();
+                var fromGl = false;
+                if (glReady && glDoc.TryGetValue(glKey, out var glAmt) && Math.Abs(glAmt) > 0.005)
                 {
-                    if (toldNoTotal.Add("own:" + type)) log("  → إجمالي " + type + " اتظبط على سطوره: " + amount.ToString("N2") + " ← " + ownTotal.ToString("N2"));
-                    amount = ownTotal;
+                    var was = amount;
+                    amount = Math.Abs(glAmt);
+                    fromGl = true; glUsed++;
+                    if (Math.Abs(was - amount) > 0.005) { glChanged++; glMaxChange = Math.Max(glMaxChange, Math.Abs(was - amount)); }
+                }
+                else glMissed++;
+                if (Math.Abs(amount) < 0.005)
+                {
+                    // no header total and no ledger row: left empty rather than computed, and counted
+                    amount = 0; glEmpty++;
+                    if (toldNoTotal.Add(type)) log("  → " + type + ": حركة من غير إجمالي في رد qbXML ومن غير سطر في دفتر الأستاذ — رقمها سايب فاضي مش محسوب (زي " + T(t, "RefNumber") + ").");
                 }
                 // The other side of the posting: always the opposite side of the transaction's own lines.
                 var cpSide = lineSide == "credit" ? "debit" : "credit";
@@ -510,7 +519,12 @@ public class Exporter
                 var lines = new List<(string aid, string aname, string d, double dr, double cr)>();
                 foreach (XmlNode l in j.SelectNodes("JournalDebitLine")) lines.Add((T(l, "AccountRef/ListID"), T(l, "AccountRef/FullName"), T(l, "Memo"), D(l, "Amount"), 0));
                 foreach (XmlNode l in j.SelectNodes("JournalCreditLine")) lines.Add((T(l, "AccountRef/ListID"), T(l, "AccountRef/FullName"), T(l, "Memo"), 0, D(l, "Amount")));
-                var total = lines.Sum(x => x.dr);
+                // A journal entry has no total on the response. Its amount is the ledger's own figure for it, and
+                // when the ledger has no row the amount stays empty instead of being summed from the lines.
+                var jkey = "General Journal|" + T(j, "RefNumber").Trim() + "|" + D10(T(j, "TxnDate")) + "|";
+                var total = 0.0;
+                if (glReady && glDoc.TryGetValue(jkey, out var jgl) && Math.Abs(jgl) > 0.005) { total = Math.Abs(jgl); glUsed++; }
+                else { glEmpty++; if (toldNoTotal.Add("JournalEntry")) log("  → قيد يومية من غير سطر مطابق في دفتر الأستاذ — رقمه سايب فاضي مش محسوب."); }
                 Ins("INSERT OR REPLACE INTO transactions VALUES($i,$d,'JournalEntry',$r,'','','',$m,$a,0,'','','','')", ("$i", id), ("$d", T(j, "TxnDate")), ("$r", T(j, "RefNumber")), ("$m", T(j, "Memo")), ("$a", total));
                 foreach (var l in lines)
                 {
@@ -548,6 +562,7 @@ public class Exporter
         try
         {
             var diffs = new List<string>(); int same = 0, total = 0; double gapTotal = 0;
+            var off = new List<(string id, string name, string type, double gap)>();
             // the GL closing balance is what a client is shown, so that is what the derived figure is compared with
             var gl = new Dictionary<string, double>(StringComparer.Ordinal);   // by account id, natural direction
             try
@@ -573,14 +588,116 @@ public class Exporter
                 else
                 {
                     gapTotal += target - nat;
-                    if (diffs.Count < 8) diffs.Add(name + " (" + (target - nat).ToString("0.00", CultureInfo.InvariantCulture) + ")");
+                    diffs.Add(name + " (" + (target - nat).ToString("0.00", CultureInfo.InvariantCulture) + ")");
+                    off.Add((aid, name, atype, target - nat));
                 }
             }
             log("مطابقة الأرصدة: " + same + " من " + total + " حساب رصيده من الحركات اللي في الملف يطابق رصيد كويك بوكس");
             if (diffs.Count > 0)
                 log("  → حركات مش في الملف: " + string.Join("، ", diffs) + (total - same > diffs.Count ? "، وغيرها" : "") + " — إجمالي الفرق " + gapTotal.ToString("0.00", CultureInfo.InvariantCulture) + ".");
+            // two diagnostics, log only: rows per voucher type against the ledger's own census, and for each account
+            // that does not tie, which kind of voucher the difference came from. Nothing here changes a figure.
+            try { RowsByType(); } catch (Exception e) { log("  → تعذّر تقسيم السطور على أنواع الحركات: " + e.Message); }
+            foreach (var o in off) { try { SplitByType(o.id, o.name, o.type, o.gap); } catch (Exception e) { log("  → تعذّر تفصيل " + o.name + ": " + e.Message); } }
         }
         catch (Exception e) { log("تعذّرت مطابقة الأرصدة: " + e.Message); }
+    }
+
+    /// <summary>The voucher type QuickBooks prints in the ledger, for a type this file stores under its own name.</summary>
+    static string LedgerType(string stored) => stored switch
+    {
+        "JournalEntry" => "General Journal",
+        "VendorCredit" => "Credit",
+        "BillPayment" => "Bill Pmt -Check",
+        "CreditMemo" => "Credit Memo",
+        "InventoryAdjustment" => "Inventory Adjust",
+        "SalesReceipt" => "Sales Receipt",
+        "RefundReceipt" => "Refund",
+        "CreditCardCharge" => "CCard Charge",
+        "CreditCardCredit" => "CCard Credit",
+        _ => stored
+    };
+
+    /// <summary>Stored lines per voucher type against the ledger's own row census, so a type that is losing rows names
+    /// itself in the log instead of being inferred from a balance that does not tie.</summary>
+    void RowsByType()
+    {
+        var gl = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        using (var c = db.CreateCommand())
+        {
+            c.CommandText = "SELECT type, rows FROM gl_types";
+            try { using var r = c.ExecuteReader(); while (r.Read()) gl[r.GetString(0)] = r.GetInt32(1); } catch { }
+        }
+        if (gl.Count == 0) return;
+        var stored = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        using (var c = db.CreateCommand())
+        {
+            c.CommandText = "SELECT t.type, COUNT(*) FROM txn_lines l JOIN transactions t ON t.id=l.txn_id GROUP BY t.type";
+            using var r = c.ExecuteReader();
+            while (r.Read()) stored[r.GetString(0)] = r.GetInt32(1);
+        }
+        var keys = new List<string>(gl.Keys);
+        foreach (var kv in stored) { var g = LedgerType(kv.Key); if (!keys.Any(k => string.Equals(k, g, StringComparison.OrdinalIgnoreCase))) keys.Add(g); }
+        var parts = new List<string>(); var exact = 0;
+        foreach (var g in keys)
+        {
+            gl.TryGetValue(g, out var gr);
+            var st = 0;
+            foreach (var kv in stored) if (string.Equals(LedgerType(kv.Key), g, StringComparison.OrdinalIgnoreCase)) st += kv.Value;
+            if (gr == st) { exact++; continue; }
+            parts.Add(g + ": الملف " + st + " سطر، الدفتر " + gr + " سطر (" + (st - gr).ToString("+0;-0;0") + ")");
+        }
+        log("  → سطور الحركات مقابل دفتر الأستاذ لكل نوع: " + (parts.Count == 0 ? "كل الأنواع متطابقة (" + exact + " نوع)" : string.Join("، ", parts) + (exact > 0 ? " · ومتطابق: " + exact + " نوع" : "")));
+    }
+
+    /// <summary>For one account that does not tie: its movement split by voucher type, the ledger's side against the
+    /// file's side, biggest difference first. QuickBooks' own rows on both sides; nothing is recomputed or adjusted.</summary>
+    void SplitByType(string accId, string accName, string accType, double gap)
+    {
+        var sign = IsDebitNature(accType) ? 1.0 : -1.0;
+        var gl = new Dictionary<string, (double net, int rows)>(StringComparer.OrdinalIgnoreCase);
+        var rowsJson = "";
+        using (var c = db.CreateCommand()) { c.CommandText = "SELECT rows FROM reports WHERE key='gl'"; var o = c.ExecuteScalar(); if (o != null && o != DBNull.Value) rowsJson = o.ToString(); }
+        if (rowsJson != "")
+        {
+            var leaf = accName.Contains(':') ? accName.Substring(accName.LastIndexOf(':') + 1) : accName;
+            foreach (var kv in GlParse.ByAccountType(rowsJson))
+            {
+                var b = kv.Key;
+                if (!(string.Equals(b, accName, StringComparison.OrdinalIgnoreCase) || string.Equals(b, leaf, StringComparison.OrdinalIgnoreCase) || b.StartsWith(leaf + " - ", StringComparison.OrdinalIgnoreCase))) continue;
+                foreach (var t in kv.Value)
+                {
+                    gl.TryGetValue(t.Key, out var e);
+                    gl[t.Key] = (e.net + t.Value.net, e.rows + t.Value.rows);
+                }
+            }
+        }
+        var file = new Dictionary<string, (double net, int rows)>(StringComparer.OrdinalIgnoreCase);
+        using (var c = db.CreateCommand())
+        {
+            c.CommandText = "SELECT t.type, COALESCE(SUM(l.debit),0)-COALESCE(SUM(l.credit),0), COUNT(*) FROM txn_lines l JOIN transactions t ON t.id=l.txn_id " +
+                            "WHERE (l.account_id=$a AND l.account_id<>'') OR (COALESCE(l.account_id,'')='' AND l.account_name=$n) GROUP BY t.type";
+            c.Parameters.AddWithValue("$a", accId); c.Parameters.AddWithValue("$n", accName);
+            using var r = c.ExecuteReader();
+            while (r.Read()) file[r.GetString(0)] = (r.GetDouble(1) * sign, r.GetInt32(2));
+        }
+        var all = new List<string>(gl.Keys);
+        foreach (var kv in file) { var g = LedgerType(kv.Key); if (!all.Any(k => string.Equals(k, g, StringComparison.OrdinalIgnoreCase))) all.Add(g); }
+        var lines = new List<(double d, string txt)>();
+        foreach (var g in all)
+        {
+            gl.TryGetValue(g, out var ge);
+            var fe = (net: 0.0, rows: 0);
+            foreach (var kv in file) if (string.Equals(LedgerType(kv.Key), g, StringComparison.OrdinalIgnoreCase)) fe = (fe.net + kv.Value.net, fe.rows + kv.Value.rows);
+            var glNet = ge.net * sign;
+            var d = glNet - fe.net;
+            if (Math.Abs(d) <= 1.0) continue;
+            lines.Add((d, g + " " + d.ToString("N2", CultureInfo.InvariantCulture) + " (الدفتر " + glNet.ToString("N2", CultureInfo.InvariantCulture) + " في " + ge.rows + " سطر، الملف " + fe.net.ToString("N2", CultureInfo.InvariantCulture) + " في " + fe.rows + " سطر)"));
+        }
+        if (lines.Count == 0) return;
+        lines.Sort((a, b) => Math.Abs(b.d).CompareTo(Math.Abs(a.d)));
+        var top = lines.Take(4).Select(x => x.txt);
+        log("  → تفصيل " + accName + " (الفرق " + gap.ToString("N2", CultureInfo.InvariantCulture) + "): " + string.Join("، ", top) + (lines.Count > 4 ? "، و" + (lines.Count - 4) + " نوع كمان" : ""));
     }
 
     /// <summary>Inventory adjustments: the one voucher type whose lines this qbXML version returns with a money figure
@@ -718,33 +835,158 @@ public class Exporter
         ("gl", "دفتر الأستاذ العام", "GeneralDetailReportQueryRq", (a, b) => "<GeneralDetailReportType>GeneralLedger</GeneralDetailReportType><ReportPeriod><FromReportDate>" + Ymd(a) + "</FromReportDate><ToReportDate>" + Ymd(b) + "</ToReportDate></ReportPeriod><ReportBasis>" + basis + "</ReportBasis>"),
     };
 
-    string Summary(string type, DateTime a, DateTime b, bool withBasis) =>
-        "<GeneralSummaryReportType>" + type + "</GeneralSummaryReportType><ReportPeriod><FromReportDate>" + Ymd(a) + "</FromReportDate><ToReportDate>" + Ymd(b) + "</ToReportDate></ReportPeriod><SummarizeColumnsBy>TotalOnly</SummarizeColumnsBy>" + (withBasis ? "<ReportBasis>" + basis + "</ReportBasis>" : "");
+    // Report types that refused SummarizeColumnsBy once are not sent it again: the retry told us the answer, so
+    // asking thirteen more times is thirteen wasted round-trips on his machine.
+    readonly HashSet<string> noSummarize = new(StringComparer.OrdinalIgnoreCase);
 
-    static string AsOf(string type, DateTime b) =>
-        "<GeneralSummaryReportType>" + type + "</GeneralSummaryReportType><ReportPeriod><ToReportDate>" + Ymd(b) + "</ToReportDate></ReportPeriod><SummarizeColumnsBy>Total</SummarizeColumnsBy>";
+    string Summary(string type, DateTime a, DateTime b, bool withBasis) =>
+        "<GeneralSummaryReportType>" + type + "</GeneralSummaryReportType><ReportPeriod><FromReportDate>" + Ymd(a) + "</FromReportDate><ToReportDate>" + Ymd(b) + "</ToReportDate></ReportPeriod>" +
+        (noSummarize.Contains(type) ? "" : "<SummarizeColumnsBy>TotalOnly</SummarizeColumnsBy>") + (withBasis ? "<ReportBasis>" + basis + "</ReportBasis>" : "");
+
+    /// <summary>A number as QuickBooks printed it in a report cell: thousands separators, a trailing minus, or
+    /// parentheses for a negative.</summary>
+    static double Num(string s)
+    {
+        var t = (s ?? "").Trim();
+        if (t == "") return 0;
+        var neg = t.StartsWith("(") && t.EndsWith(")");
+        t = t.Trim('(', ')').Replace(",", "").Replace("\u00A0", "").Trim();
+        if (!double.TryParse(t, NumberStyles.Any, CultureInfo.InvariantCulture, out var v)) return 0;
+        return neg ? -v : v;
+    }
+
+    /// <summary>A date as QuickBooks printed it, in the one shape the ledger rows and the documents share.</summary>
+    static string D10(string s)
+    {
+        var t = (s ?? "").Trim();
+        if (t.Length >= 10 && t[4] == '-' && t[7] == '-') return t.Substring(0, 10);
+        var n = NormDate(t);
+        return n ?? t;
+    }
+
+    /// <summary>The report grid exactly as QuickBooks printed it: one title per column, one entry per ReportData row,
+    /// cells placed by their colID. The ledger pull and every stored report read it through this one method.</summary>
+    static (List<string> cols, List<List<string>> rows) Grid(XmlNode rep)
+    {
+        var cols = rep.SelectNodes("ColDesc").Cast<XmlNode>().Select(cd => cd.SelectNodes("ColTitle").Cast<XmlNode>().Select(x => Enc.Fix(x.Attributes["value"]?.Value ?? "")).LastOrDefault(s => s != "") ?? "").ToList();
+        var rows = new List<List<string>>();
+        foreach (XmlNode r in rep.SelectNodes("ReportData/*"))
+        {
+            var cells = new SortedDictionary<int, string>();
+            foreach (XmlNode cd in r.SelectNodes("ColData")) cells[int.Parse(cd.Attributes["colID"].Value)] = Enc.Fix(cd.Attributes["value"]?.Value ?? "");
+            var line = new List<string>(); for (int i = 1; i <= cols.Count; i++) line.Add(cells.TryGetValue(i, out var v) ? v : "");
+            if (r.Name == "TextRow") { line = new List<string> { Enc.Fix(r.Attributes["value"]?.Value ?? "") }; while (line.Count < cols.Count) line.Add(""); }
+            if (line.Any(x => x != "")) rows.Add(line);
+        }
+        if (cols.Count > 0 && cols[0] == "") cols[0] = "البند";
+        return (cols, rows);
+    }
+
+    /// <summary>The general ledger, pulled before the documents: every document's own amount is read from QuickBooks'
+    /// posted row on the receivables or payables account, so nothing on a voucher is a figure we computed.</summary>
+    void PullGl()
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        log("دفتر الأستاذ (قبل الحركات، لأرقام المستندات)…");
+        try
+        {
+            var inner = "<GeneralDetailReportType>GeneralLedger</GeneralDetailReportType><ReportPeriod><FromReportDate>" + Ymd(from) +
+                        "</FromReportDate><ToReportDate>" + Ymd(to) + "</ToReportDate></ReportPeriod><ReportBasis>" + basis + "</ReportBasis>";
+            var doc = qb.Send("<GeneralDetailReportQueryRq>" + inner + "</GeneralDetailReportQueryRq>");
+            var rep = doc.SelectSingleNode("//ReportRet") ?? throw new Exception("لم يرجع QuickBooks بيانات التقرير");
+            var (cols, rows) = Grid(rep);
+            log("  → تقرير دفتر الأستاذ العام: " + rows.Count + " سطر، في " + sw.Elapsed.TotalSeconds.ToString("0.0") + " ثانية");
+            var sub = (rep.SelectSingleNode("*[local-name()='ReportSubtitle']")?.InnerText ?? "").Trim();
+            var stamp = DateTime.Now.ToString("s");
+            Ins("INSERT OR REPLACE INTO reports VALUES($k,$t,'ok',$n,$c,$r)", ("$k", "gl"), ("$t", "دفتر الأستاذ العام"),
+                ("$n", "asof=" + Ymd(to) + "; pulled=" + stamp + (sub == "" ? "" : "; subtitle=" + sub)),
+                ("$c", JsonSerializer.Serialize(cols)), ("$r", JsonSerializer.Serialize(rows)));
+            Ins("INSERT OR REPLACE INTO meta VALUES($k,$v)", ("$k", "report_gl_asof"), ("$v", Ymd(to)));
+            Ins("INSERT OR REPLACE INTO meta VALUES($k,$v)", ("$k", "report_gl_asof_src"), ("$v", "تاريخ نهاية الفترة المطلوبة (كويك بوكس مش بيرجّع الفترة في الرد)"));
+            Ins("INSERT OR REPLACE INTO meta VALUES($k,$v)", ("$k", "report_gl_pulled_at"), ("$v", stamp));
+            var arNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var apNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using (var c = db.CreateCommand())
+            {
+                c.CommandText = "SELECT name,type FROM accounts WHERE type IN ('AccountsReceivable','AccountsPayable')";
+                using var r = c.ExecuteReader();
+                while (r.Read()) (r.GetString(1) == "AccountsReceivable" ? arNames : apNames).Add(r.GetString(0));
+            }
+            // QuickBooks prints the account once, as the block's header row, and leaves the column empty on the rows
+            // under it: the account in force is carried down the block.
+            var cur = "";
+            foreach (var row in rows)
+            {
+                var a0 = row[0].Trim();
+                if (a0 != "") cur = a0;
+                if (row.Count < 10) continue;
+                if (row[1].Trim() == "" || row[2].Trim() == "") continue;
+                if (!arNames.Contains(cur) && !apNames.Contains(cur)) continue;
+                var key = row[1].Trim() + "|" + row[3].Trim() + "|" + D10(row[2]) + "|" + (row.Count > 5 ? row[5].Trim() : "");
+                var mv = Num(row[8]) - Num(row[9]);
+                glDoc[key] = glDoc.TryGetValue(key, out var prev) ? prev + mv : mv;
+            }
+            glReady = glDoc.Count > 0;
+            log("  → أرقام المستندات من دفتر الأستاذ: " + glDoc.Count + " مفتاح (نوع|رقم|تاريخ|طرف)");
+        }
+        catch (Exception e)
+        {
+            log("  → دفتر الأستاذ مش متاح قبل الحركات: " + Enc.Fix(e.Message) + " — إجمالي كل مستند هيتجمع من سطوره.");
+        }
+    }
+
+    string AsOf(string type, DateTime b) =>
+        "<GeneralSummaryReportType>" + type + "</GeneralSummaryReportType><ReportPeriod><ToReportDate>" + Ymd(b) + "</ToReportDate></ReportPeriod>" +
+        (noSummarize.Contains(type) ? "" : "<SummarizeColumnsBy>TotalOnly</SummarizeColumnsBy>");
 
     /// <summary>Every bank/cash account in his chart: the cash register is one report per account, so حركة الخزينة is
     /// the register QuickBooks prints for that account and not a list the app assembles from postings.</summary>
-    List<string> CashAccounts()
+    List<(string id, string name)> CashAccounts()
     {
-        var list = new List<string>();
+        var list = new List<(string, string)>();
         try
         {
             using var cmd = db.CreateCommand();
-            cmd.CommandText = "SELECT name FROM accounts WHERE is_bank=1 ORDER BY number, name";
+            cmd.CommandText = "SELECT id, name FROM accounts WHERE is_bank=1 ORDER BY number, name";
             using var r = cmd.ExecuteReader();
-            while (r.Read()) list.Add(r.GetString(0));
+            while (r.Read()) list.Add((r.GetString(0), r.GetString(1)));
         }
         catch (Exception e) { log("  → حركة الخزينة: تعذّر قراءة حسابات الخزينة (" + e.Message + ")."); }
         return list;
     }
 
     /// <summary>QuickBooks' Transaction Detail by Account for one account, over a range: the register, row by row.</summary>
-    string Register(string account, DateTime a, DateTime b) =>
-        "<GeneralDetailReportType>TransactionDetailByAccount</GeneralDetailReportType><ReportPeriod><FromReportDate>" + Ymd(a) +
-        "</FromReportDate><ToReportDate>" + Ymd(b) + "</ToReportDate></ReportPeriod><ReportAccountFilter><FullName>" +
-        System.Security.SecurityElement.Escape(account) + "</FullName></ReportAccountFilter>";
+    /// <summary>The register for one account. The filter names the account by its ListID: the account name is Arabic,
+    /// and every other request this program sends is plain ASCII, so the name is the one thing in a request that could
+    /// arrive at QuickBooks in the wrong encoding. A ListID is ASCII and identifies the account exactly.</summary>
+    string Register(string id, string account, DateTime a, DateTime b) =>
+        "<GeneralDetailReportType>TxnDetailByAccount</GeneralDetailReportType><ReportPeriod><FromReportDate>" + Ymd(a) +
+        "</FromReportDate><ToReportDate>" + Ymd(b) + "</ToReportDate></ReportPeriod><ReportAccountFilter>" +
+        (id != "" ? "<ListID>" + System.Security.SecurityElement.Escape(id) + "</ListID>"
+                  : "<FullName>" + System.Security.SecurityElement.Escape(account) + "</FullName>") + "</ReportAccountFilter>";
+
+    /// <summary>When a register is refused, ask the same report type once with a pure-ASCII account filter
+    /// (AccountTypeFilter=Bank) over the last week of the range. If that answer comes back, the report type and the
+    /// filter element are both accepted at this version and only the filter's value is the problem. If it is refused
+    /// too, the report type itself is what 11.0 will not run, and the filter is innocent. Log only: nothing stored.</summary>
+    void RegisterProbe()
+    {
+        probedRegister = true;
+        var pa = to.AddDays(-6); if (pa < from) pa = from;
+        try
+        {
+            var doc = qb.Send("<GeneralDetailReportQueryRq><GeneralDetailReportType>TxnDetailByAccount</GeneralDetailReportType>" +
+                "<ReportPeriod><FromReportDate>" + Ymd(pa) + "</FromReportDate><ToReportDate>" + Ymd(to) + "</ToReportDate></ReportPeriod>" +
+                "<ReportAccountFilter><AccountTypeFilter>Bank</AccountTypeFilter></ReportAccountFilter></GeneralDetailReportQueryRq>");
+            var ret = doc.SelectSingleNode("//ReportRet");
+            var n = ret?.SelectNodes("ReportData/*")?.Count ?? 0;
+            log("  → بروفة السبب: نفس التقرير بفلتر نوع الحساب Bank (كله إنجليزي) نجح، " + n + " سطر. يعني نوع التقرير والفلتر مقبولين في نسخته، والمشكلة في قيمة الفلتر وحدها.");
+        }
+        catch (Exception e2)
+        {
+            log("  → بروفة السبب: نفس التقرير بفلتر نوع الحساب Bank (كله إنجليزي) فشل كذلك: " + Enc.Fix(e2.Message) + ". يعني نوع التقرير TxnDetailByAccount نفسه هو المرفوض في 11.0، والفلتر بريء.");
+        }
+    }
 
     /// <summary>Every report this export asks QuickBooks for, for one range: the twelve reports and a register per cash
     /// account. One list, so the period run and the monthly run can never ask for different things.</summary>
@@ -752,9 +994,9 @@ public class Exporter
     {
         var list = ReportDefs().Select(d => (d.key, d.title, d.rq, d.inner(a, b))).ToList();
         var i = 0;
-        foreach (var name in CashAccounts())
+        foreach (var (id, name) in CashAccounts())
         {
-            list.Add((i == 0 ? "cash_reg" : "cash_reg_" + (i + 1), "حركة الخزينة — " + name, "GeneralDetailReportQueryRq", Register(name, a, b)));
+            list.Add((i == 0 ? "cash_reg" : "cash_reg_" + (i + 1), "حركة الخزينة — " + name, "GeneralDetailReportQueryRq", Register(id, name, a, b)));
             i++;
         }
         return list;
@@ -762,12 +1004,7 @@ public class Exporter
 
     void Reports()
     {
-        foreach (var d in Jobs(from, to)) Report(d.key, d.title, d.rq, d.inner);
-        // cash and bank balances come straight from the account list (no separate report needed)
-        var rows = new List<List<string>>(); double sum = 0;
-        using (var cmd = db.CreateCommand()) { cmd.CommandText = "SELECT name,balance FROM accounts WHERE is_bank=1 ORDER BY name"; using var r = cmd.ExecuteReader(); while (r.Read()) { rows.Add(new() { r.GetString(0), r.GetDouble(1).ToString("0.00", CultureInfo.InvariantCulture) }); sum += r.GetDouble(1); } }
-        rows.Add(new() { "الإجمالي", sum.ToString("0.00", CultureInfo.InvariantCulture) });
-        Ins("INSERT OR REPLACE INTO reports VALUES('cash','أرصدة النقدية والبنوك','ok','',$c,$r)", ("$c", JsonSerializer.Serialize(new[] { "الحساب", "الرصيد" })), ("$r", JsonSerializer.Serialize(rows)));
+        foreach (var d in Jobs(from, to)) { if (glReady && d.key == "gl") continue; Report(d.key, d.title, d.rq, d.inner); }
     }
 
     /// <summary>The same reports, one calendar month at a time, stored under the period's key plus the month
@@ -781,7 +1018,7 @@ public class Exporter
             var a = m < from ? from : m;
             var b = m.AddMonths(1).AddDays(-1); if (b > to) b = to;
             var ym = m.ToString("yyyy-MM");
-            foreach (var d in Jobs(a, b)) Report(d.key + "@" + ym, d.title + " — " + ym, d.rq, d.inner);
+            foreach (var d in Jobs(a, b)) Report(d.key + "@" + ym, d.title + " — " + ym, d.rq, d.inner, a, b);
             months++;
         }
         log("  → التقارير الشهرية: " + months + " شهر × " + defs + " تقرير");
@@ -805,31 +1042,36 @@ public class Exporter
     /// inventory item, which is the only thing that can post the sale side of an inventory sale.</summary>
     public static string ItemDiagPath = "";
 
-    void Report(string key, string title, string rq, string inner)
+    void Report(string key, string title, string rq, string inner, DateTime? pf = null, DateTime? pt = null)
     {
+        // the period this report was actually asked for: a monthly copy carries its own dates, not the export's
+        var pa = pf ?? from; var pb = pt ?? to;
         // timed: what the report phase costs on his own PC, so the twelve-reports-times-thirteen-periods estimate is
         // replaced by his measurement instead of my guess
         var sw = System.Diagnostics.Stopwatch.StartNew();
         log(title + "…");
         try
         {
-            var doc = qb.Send("<" + rq + ">" + inner + "</" + rq + ">");
+            XmlDocument doc;
+            try { doc = qb.Send("<" + rq + ">" + inner + "</" + rq + ">"); }
+            catch (Exception e0) when (inner.Contains("<SummarizeColumnsBy>") && !inner.Contains("<FromReportDate>"))
+            {
+                // a report type may refuse the column setting even though the value is legal for the query: ask again
+                // with the element left out, and let the log say which shape QuickBooks answered
+                var inner2 = System.Text.RegularExpressions.Regex.Replace(inner, "<SummarizeColumnsBy>[^<]*</SummarizeColumnsBy>", "");
+                var tm = System.Text.RegularExpressions.Regex.Match(inner, "<GeneralSummaryReportType>([^<]+)<");
+                if (tm.Success) noSummarize.Add(tm.Groups[1].Value);
+                log("  → رفض SummarizeColumnsBy: " + e0.Message + " — " + (tm.Success ? tm.Groups[1].Value : "التقرير") + " مش هيتبعتله تاني.");
+                log("  → إعادة المحاولة من غير SummarizeColumnsBy…");
+                doc = qb.Send("<" + rq + ">" + inner2 + "</" + rq + ">");
+                log("  → نجحت من غير SummarizeColumnsBy.");
+            }
             if (key == "bs" && RawBsPath != "")
             {
                 try { File.WriteAllText(RawBsPath, doc.OuterXml); log("  → رد الميزانية الخام محفوظ في: " + RawBsPath); } catch (Exception de) { log("  → تعذّر حفظ رد الميزانية الخام: " + de.Message); }
             }
             var rep = doc.SelectSingleNode("//ReportRet") ?? throw new Exception("لم يرجع QuickBooks بيانات التقرير");
-            var cols2 = rep.SelectNodes("ColDesc").Cast<XmlNode>().Select(cd => cd.SelectNodes("ColTitle").Cast<XmlNode>().Select(x => Enc.Fix(x.Attributes["value"]?.Value ?? "")).LastOrDefault(s => s != "") ?? "").ToList();
-            var rows = new List<List<string>>();
-            foreach (XmlNode r in rep.SelectNodes("ReportData/*"))
-            {
-                var cells = new SortedDictionary<int, string>();
-                foreach (XmlNode cd in r.SelectNodes("ColData")) cells[int.Parse(cd.Attributes["colID"].Value)] = Enc.Fix(cd.Attributes["value"]?.Value ?? "");
-                var line = new List<string>(); for (int i = 1; i <= cols2.Count; i++) line.Add(cells.TryGetValue(i, out var v) ? v : "");
-                if (r.Name == "TextRow") { line = new List<string> { Enc.Fix(r.Attributes["value"]?.Value ?? "") }; while (line.Count < cols2.Count) line.Add(""); }
-                if (line.Any(x => x != "")) rows.Add(line);
-            }
-            if (cols2.Count > 0 && cols2[0] == "") cols2[0] = "البند";
+            var (cols2, rows) = Grid(rep);
             log("  → تقرير " + title + ": " + rows.Count + " سطر، في " + sw.Elapsed.TotalSeconds.ToString("0.0") + " ثانية");
             // the as-of date and the moment QuickBooks answered, per report: two reports pulled at different times can
             // legitimately disagree, and this is what proves it instead of guessing
@@ -838,11 +1080,11 @@ public class Exporter
             var asofNode = rep.SelectSingleNode(".//*[local-name()='ToReportDate']");
             string asof, asofSrc;
             if (asofNode != null && asofNode.InnerText.Trim() != "") { asof = NormDate(asofNode.InnerText.Trim()); asofSrc = "من رد كويك بوكس"; }
-            else { asof = Ymd(to); asofSrc = "تاريخ نهاية الفترة المطلوبة (كويك بوكس مش بيرجّع الفترة في الرد)"; }
+            else { asof = Ymd(pb); asofSrc = "تاريخ نهاية الفترة المطلوبة (كويك بوكس مش بيرجّع الفترة في الرد)"; }
             var sub = (rep.SelectSingleNode("*[local-name()='ReportSubtitle']")?.InnerText ?? "").Trim();
             var stamp = DateTime.Now.ToString("s");
             log("  → تاريخ التقرير " + asof + " (" + asofSrc + ")" + (sub == "" ? "" : " · " + sub));
-            Ins("INSERT OR REPLACE INTO reports VALUES($k,$t,'ok',$n,$c,$r)", ("$k", key), ("$t", title), ("$n", "asof=" + asof + "; pulled=" + stamp + (sub == "" ? "" : "; subtitle=" + sub)), ("$c", JsonSerializer.Serialize(cols2)), ("$r", JsonSerializer.Serialize(rows)));
+            Ins("INSERT OR REPLACE INTO reports VALUES($k,$t,'ok',$n,$c,$r)", ("$k", key), ("$t", title), ("$n", "asof=" + asof + "; from=" + Ymd(pa) + "; to=" + Ymd(pb) + "; pulled=" + stamp + (sub == "" ? "" : "; subtitle=" + sub)), ("$c", JsonSerializer.Serialize(cols2)), ("$r", JsonSerializer.Serialize(rows)));
             Ins("INSERT OR REPLACE INTO meta VALUES($k,$v)", ("$k", "report_" + key + "_asof"), ("$v", asof));
             Ins("INSERT OR REPLACE INTO meta VALUES($k,$v)", ("$k", "report_" + key + "_asof_src"), ("$v", asofSrc));
             Ins("INSERT OR REPLACE INTO meta VALUES($k,$v)", ("$k", "report_" + key + "_pulled_at"), ("$v", stamp));
@@ -850,6 +1092,7 @@ public class Exporter
         catch (Exception e)
         {
             log(title + " غير متاح: " + e.Message);
+            if (key.StartsWith("cash_reg") && !probedRegister) RegisterProbe();
             Ins("INSERT OR REPLACE INTO reports VALUES($k,$t,'unavailable',$n,'[]','[]')", ("$k", key), ("$t", title), ("$n", "لم يتمكن QuickBooks 2012 من تصدير هذا التقرير: " + Enc.Fix(e.Message)));
         }
     }

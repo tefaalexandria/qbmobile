@@ -20,7 +20,7 @@ public class MainForm : Form
         panel.Controls.Add(Row("مسار .QBW (الصقه هنا؛ يُملأ تلقائياً إن أمكن):", qbw)); panel.Controls.Add(Row("مكان حفظ ملف TEFA:", outp, b2));
         panel.Controls.Add(Row("من تاريخ:", from)); panel.Controls.Add(Row("إلى تاريخ:", to));
         panel.Controls.Add(new Label { AutoSize = true, ForeColor = Color.DimGray, Text = "التصدير دايماً على أساس الاستحقاق — تقارير كويك بوكس المحفوظة جوه الملف بتتحفظ بنفس الأساس ده." });
-        var about = new Button { Text = "عن البرنامج", AutoSize = true }; about.Click += (_, _) => new AboutForm().ShowDialog(this);
+        var about = new Button { Text = "عن البرنامج", AutoSize = true }; about.Click += (_, _) => { using var af = new AboutForm(); af.ShowDialog(this); Log("عن البرنامج: " + af.Measured); };
         var upd = new Button { Text = "ابحث عن تحديث", AutoSize = true }; upd.Click += async (_, _) => await CheckUpdate(upd);
         panel.Controls.Add(go);
         panel.Controls.Add(new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Controls = { upd, about } });

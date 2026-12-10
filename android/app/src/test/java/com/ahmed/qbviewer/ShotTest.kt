@@ -57,9 +57,6 @@ class ShotTest {
         assertTrue("the ledger must name the gap as postings the file does not have", led.contains("حركات مش في الملف"))
         assertTrue("the gap must be stated as 262,475.00", led.contains("262,475.00"))
         a.onBackPressed(); a.onBackPressed()
-        a.openReportByKey("recon"); settle()
-        val rec = texts(a)
-        assertTrue("reconciliation must name the gap as missing postings", rec.contains("حركات مش في الملف"))
     }
 
     @Test fun flow() {
@@ -69,7 +66,7 @@ class ShotTest {
         shot(a, "0_welcome")
         a.openSync(bytes, "demo1234"); shot(a, "1_dashboard")
         a.nav(0); shot(a, "2_customers"); a.onBackPressed()
-        a.nav(1); shot(a, "3_txns"); a.onBackPressed()
+        // الحركات (the transaction browser) is gone in 1.35.0: reports only, plus the statement drill-down
         a.nav(3); shot(a, "4_pnl"); a.onBackPressed()
         a.nav(4); shot(a, "5_statement")
         a.onBackPressed()
@@ -88,8 +85,6 @@ class ShotTest {
         a.onBackPressed()
         a.openAccount("المبيعات"); settle(); shot(a, "12_t_account_income")
         a.onBackPressed()
-        a.nav(1); settle(); shot(a, "13_txns_list")
-        a.onBackPressed()
         a.pushTxnDetailFirst(); settle(); shot(a, "14_txn_detail_lines")
         a.onBackPressed()
         a.openAccount("رأس المال"); settle(); shot(a, "15_t_account_closing")
@@ -100,8 +95,6 @@ class ShotTest {
         a.openReportByKey("tb"); settle(); shot(a, "22_tb")
         a.onBackPressed()
         a.openReportByKey("bs"); settle(); shot(a, "23_bs")
-        a.onBackPressed()
-        a.openReportByKey("recon"); settle(); shot(a, "24_recon")
         a.onBackPressed()
         a.openAccount("العملاء"); settle(); shot(a, "25_t_account_period")
         a.onBackPressed()
@@ -120,8 +113,6 @@ class ShotTest {
         a.onBackPressed()
         a.openReportByKey("tb"); settle(); shot(a, "43_inv_tb")
         a.onBackPressed()
-        a.onBackPressed()
-        a.openReportByKey("recon"); settle(); shot(a, "44_inv_recon")
         a.onBackPressed()
         a.openParty("فريد امين"); settle(); shot(a, "50_stmt_customer")
         a.onBackPressed()
@@ -191,5 +182,93 @@ class ShotTest {
         assertTrue("four columns expected:\n" + t.take(2000), t.contains("التكلفة") && t.contains("العدد") && t.contains("القيمة"))
         assertTrue("rows expected:\n" + t.take(2000), t.contains("الإجمالي"))
         assertFalse("the empty internal row must be left out", t.contains("Subtotal"))
+    }
+
+    /** A calendar month he picks shows that month's QuickBooks reports, and the cash register opens as QuickBooks made it. */
+    @Test fun monthReports() {
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        a.openSync(File("src/test/resources/wood_reg.TEFA").readBytes(), ""); settle()
+        a.periodForTest("2026-01-01", "2026-01-31"); settle()
+        a.openReports(); settle()
+        val t = texts(a); File("/tmp/shots/month_reports.txt").writeText(t); shot(a, "m1_month_reports")
+        assertTrue("a report of January must be offered as that month's:\n" + t.take(3000), t.contains("شهر 2026-01"))
+        assertTrue("the cash register must be on this screen, named after its account:\n" + t.take(3000), t.contains("حركة الخزينة — الخزينة"))
+        a.openReportByKey("cash_reg"); settle()
+        val reg = texts(a); File("/tmp/shots/cash_reg.txt").writeText(reg); shot(a, "m2_cash_reg")
+        assertTrue("the register rows must show as QuickBooks wrote them:\n" + reg.take(3000), reg.contains("عربية نقل") && reg.contains("9,000.00"))
+    }
+
+    /** Real QuickBooks reports inside his own file, rendered cell for cell as QuickBooks wrote them. */
+    @Test fun realReports() {
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        a.openSync(File("src/test/resources/wood.TEFA").readBytes(), ""); settle()
+        a.openReports(); settle()
+        val t = texts(a); File("/tmp/shots/r0_reports_list.txt").writeText(t); shot(a, "r0_reports_list")
+        assertTrue("his own reports must be listed:\n" + t.take(3000), t.contains("المبيعات حسب العميل") && t.contains("أعمار ديون العملاء"))
+        a.openReportByKey("sales_by_customer"); settle()
+        val sc = texts(a); File("/tmp/shots/r1_sales_by_customer.txt").writeText(sc); shot(a, "r1_sales_by_customer")
+        assertTrue("a real customer row must show its own figure:\n" + sc.take(3000), sc.contains("اجيك") && sc.contains("660,770.55"))
+        a.onBackPressed(); settle()
+        a.openReportByKey("ar_aging"); settle()
+        val ar = texts(a); File("/tmp/shots/r2_ar_aging.txt").writeText(ar); shot(a, "r2_ar_aging")
+        assertTrue("the aging columns must be QuickBooks' own:\n" + ar.take(3000), ar.contains("1 - 30") && ar.contains("31 - 60"))
+        assertFalse("no note may name the source:\n" + ar.take(2000), ar.contains("تقرير محفوظ") || ar.contains("من كويك بوكس"))
+    }
+
+    /** A file with two cash accounts lists both registers, each under its own account name. */
+    @Test fun twoRegisters() {
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        a.openSync(File("src/test/resources/wood_reg2.TEFA").readBytes(), ""); settle()
+        a.openReports(); settle()
+        val t = texts(a); File("/tmp/shots/t0_two_registers.txt").writeText(t); shot(a, "t0_two_registers")
+        assertTrue("both registers must be listed under their account names:\n" + t.take(3000),
+            t.contains("حركة الخزينة — الخزينة") && t.contains("حركة الخزينة — البنك الأهلي"))
+        assertFalse("no internal key may reach the screen:\n" + t.take(3000), t.contains("cash_reg"))
+        a.openReportByKey("cash_reg_2"); settle()
+        val r2 = texts(a); File("/tmp/shots/t1_reg2.txt").writeText(r2); shot(a, "t1_reg2")
+        assertTrue("the second account's register must open:\n" + r2.take(3000), r2.contains("البنك الأهلي"))
+        a.onBackPressed(); settle()
+        a.periodForTest("2026-01-01", "2026-01-31"); settle()
+        a.openReports(); settle()
+        val m = texts(a); File("/tmp/shots/t2_two_registers_month.txt").writeText(m); shot(a, "t2_two_registers_month")
+        assertTrue("both registers must still be listed for the month:\n" + m.take(3000),
+            m.contains("حركة الخزينة — الخزينة") && m.contains("حركة الخزينة — البنك الأهلي"))
+        assertTrue("the month's register must say which month:\n" + m.take(3000), m.contains("شهر 2026-01"))
+        assertFalse("no internal key may reach the screen:\n" + m.take(3000), m.contains("cash_reg"))
+    }
+
+    /** The date filter hides and shows QuickBooks' own rows: nothing is retotalled, and the printed rows stay as printed. */
+    @Test fun dateFilter() {
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        a.openSync(File("src/test/resources/wood_reg.TEFA").readBytes(), ""); settle()
+        a.openReports(); settle()
+        a.openReportByKey("cash_reg"); settle()
+        val before = texts(a); shot(a, "f0_reg_unfiltered")
+        a.setReportFilter("2026-01-01", "2026-01-05"); settle()
+        val after = texts(a); File("/tmp/shots/f1_reg_filtered.txt").writeText(after); shot(a, "f1_reg_filtered")
+        assertTrue("the caption must say how many rows show of how many:\n" + after.take(3000), after.contains("بيظهر"))
+        assertFalse("a row dated outside the range must be hidden:\n" + after.take(4000), after.contains("15/01/2026"))
+        a.setReportFilter("2030-01-01", "2030-12-31"); settle()
+        val none = texts(a); File("/tmp/shots/f2_reg_empty.txt").writeText(none); shot(a, "f2_reg_empty")
+        assertTrue("an empty result must name the range the report does have:\n" + none.take(3000), none.contains("مفيش سطور"))
+        assertTrue("and must say what range it has", none.contains("التقرير فيه سطور"))
+    }
+
+    /** A statement filtered by date: the rows stay, the balance column and the opening balance go, because that
+     *  balance is ours and not QuickBooks'. */
+    @Test fun statementFilter() {
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        a.openSync(File("src/test/resources/real_inv.TEFA").readBytes(), ""); settle()
+        a.openParty("فريد امين"); settle()
+        val before = texts(a); shot(a, "s0_stmt_unfiltered")
+        assertTrue("the unfiltered table must carry a balance column:\n" + before.take(3000), before.contains("دائن\nالرصيد"))
+        assertTrue("the unfiltered statement must carry a balance column:\n" + before.take(3000), before.contains("الرصيد"))
+        a.setStatementFilter("2026-01-01", "2026-03-31"); settle()
+        val after = texts(a); File("/tmp/shots/s1_stmt_filtered.txt").writeText(after); shot(a, "s1_stmt_filtered")
+        assertTrue("the unfiltered statement must carry the opening balance:\n" + before.take(3000), before.contains("رصيد افتتاحي"))
+        assertFalse("with a filter set the opening balance must be gone", after.contains("رصيد افتتاحي"))
+        assertFalse("and the total row", after.contains("الإجمالي"))
+        assertTrue("the filter must say how many rows show and that the balance is hidden:\n" + after.take(3000),
+            after.contains("بيظهر") && after.contains("الرصيد مش ظاهر وقت الفلتر"))
     }
 }

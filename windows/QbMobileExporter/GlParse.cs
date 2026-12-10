@@ -116,4 +116,37 @@ public static class GlParse
         s = s.Replace(",", "").Replace("\u00A0", "").Trim();
         return double.TryParse(s, NumberStyles.Any, CultureInfo.InvariantCulture, out var d) ? d : 0;
     }
+    /// <summary>Per account block and per voucher type: the net the ledger carries (debit minus credit) and how many
+    /// rows. Used only by the reconciliation, so a gap on an account can name the kind of voucher it came from instead
+    /// of being inferred. Same block rules as Parse(): a row naming an account with no type and no date opens a block,
+    /// and the total rows QuickBooks prints after every account are not accounts.</summary>
+    public static Dictionary<string, Dictionary<string, (double net, int rows)>> ByAccountType(string rowsJson, int nameCol = 0, int debitCol = 8, int creditCol = 9)
+    {
+        var map = new Dictionary<string, Dictionary<string, (double net, int rows)>>(StringComparer.Ordinal);
+        if (string.IsNullOrWhiteSpace(rowsJson)) return map;
+        using var doc = JsonDocument.Parse(rowsJson);
+        if (doc.RootElement.ValueKind != JsonValueKind.Array) return map;
+        string cur = null;
+        foreach (var row in doc.RootElement.EnumerateArray())
+        {
+            if (row.ValueKind != JsonValueKind.Array) continue;
+            var name = Cell(row, nameCol);
+            var type = Cell(row, 1);
+            var date = Cell(row, 2);
+            var dr = Num(Cell(row, debitCol));
+            var cr = Num(Cell(row, creditCol));
+            if (name != "" && type == "" && date == "")
+            {
+                if (dr != 0 || cr != 0) { cur = null; continue; }                        // a block total
+                if (cur != null && GlMatch.IsTotalName(name, cur)) { cur = null; continue; }
+                cur = name;
+                continue;
+            }
+            if (cur == null || type == "") continue;
+            if (!map.TryGetValue(cur, out var byType)) { byType = new Dictionary<string, (double, int)>(StringComparer.Ordinal); map[cur] = byType; }
+            byType.TryGetValue(type, out var e);
+            byType[type] = (e.net + dr - cr, e.rows + 1);
+        }
+        return map;
+    }
 }

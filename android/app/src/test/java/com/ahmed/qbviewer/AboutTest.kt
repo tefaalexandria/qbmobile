@@ -87,7 +87,8 @@ class AboutTest {
         assertTrue(t.contains("01270180195"))
         assertTrue(t.contains("ebnalex@gmail.com"))
         assertTrue(t.contains("github.com/tefaalexandria"))
-        assertTrue("the version comes from the build, not from the source:\n$t", t.contains("الإصدار 0.9.15"))
+        val vn = a.packageManager.getPackageInfo(a.packageName, 0).versionName
+        assertTrue("the version comes from the build, not from the source:\n$t", t.contains("الإصدار " + vn))
         assertTrue("nothing may be fetched before the button is pressed", !t.contains("بجرب أتصل"))
         shot(a, "70_about_offline")
         a.pressUpdate(); settle()
@@ -99,9 +100,12 @@ class AboutTest {
     @Test fun newer_version_downloads_and_hands_over_to_the_installer() {
         val apk = File("build/outputs/apk/debug/app-debug.apk")
         assertTrue("the test needs the built apk to serve", apk.isFile)
+        // the served build must be newer than whatever this build is, or the app is right to say it is current
+        val me = org.robolectric.RuntimeEnvironment.getApplication().packageManager.getPackageInfo("com.ahmed.qbviewer", 0)
+        val nextName = "9.9.9"; val nextCode = me.versionCode + 1
         val srv = Srv()
         srv.route("/qbviewer-version.json", "application/json; charset=utf-8",
-            """{"version":"0.9.16","versionCode":25,"url":"http://127.0.0.1:${srv.port}/qbviewer.apk"}""".toByteArray())
+            """{"version":"$nextName","versionCode":$nextCode,"url":"http://127.0.0.1:${srv.port}/qbviewer.apk"}""".toByteArray())
         srv.route("/qbviewer.apk", "application/vnd.android.package-archive", apk.readBytes())
         Update.URL_VERSION = "http://127.0.0.1:${srv.port}/qbviewer-version.json"
         val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
@@ -109,8 +113,8 @@ class AboutTest {
         a.openAbout(); settle()
         a.pressUpdate(); settle(); settle(); settle()
         val t = texts(a)
-        assertTrue("it must say there is a newer version:\n$t", t.contains("0.9.16"))
-        val cached = File(a.cacheDir, "qbviewer-0.9.16.apk")
+        assertTrue("it must say there is a newer version:\n$t", t.contains(nextName))
+        val cached = File(a.cacheDir, "qbviewer-$nextName.apk")
         assertTrue("the apk must be on disk and whole, got ${cached.length()} of ${apk.length()}", cached.isFile && cached.length() == apk.length())
         assertTrue("it must say the download finished or that a permission is needed:\n$t", t.contains("التنزيل خلص") || t.contains("محتاج إذن"))
         shot(a, "72_about_update_ready")
@@ -140,7 +144,7 @@ class AboutTest {
 
     @Test fun same_or_older_version_says_you_are_current() {
         val srv = Srv()
-        srv.route("/qbviewer-version.json", "application/json; charset=utf-8", """{"version":"0.9.13","versionCode":22,"url":"http://127.0.0.1:1/x.apk"}""".toByteArray())
+        srv.route("/qbviewer-version.json", "application/json; charset=utf-8", """{"version":"0.0.1","versionCode":1,"url":"http://127.0.0.1:1/x.apk"}""".toByteArray())
         Update.URL_VERSION = "http://127.0.0.1:${srv.port}/qbviewer-version.json"
         val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         a.openAbout(); settle(); a.pressUpdate(); settle()

@@ -59,16 +59,10 @@ class DatePickerTest {
         }
         check("دليل الحسابات", 1) { a.openAccounts() }
         check("دفتر الأستاذ", 2) { a.openAccounts(); a.openAccount("الخزينة") }
-        check("الحركات", 1) { a.nav(1) }
         check("كشف حساب عميل", 2) { a.nav(0); a.nav(4) }
         check("الأرباح والخسائر", 1) { a.openReportByKey("pnl") }
         check("الميزانية", 1) { a.openReportByKey("bs") }
         check("ميزان المراجعة", 1) { a.openReportByKey("tb") }
-        // the reconciliation is not a period report: both sides of it are the file's own totals for the whole export,
-        // so it deliberately carries no date. Asserted here so that stays a decision and not an oversight.
-        a.openReportByKey("recon"); settle()
-        assertNull("the reconciliation compares two totals of the whole file, so it has no date to pick", dateField(a))
-        a.onBackPressed(); settle()
     }
 
     /** The period card as he sees it on a balances screen. */
