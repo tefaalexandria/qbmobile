@@ -10,7 +10,7 @@
     <AssemblyName>QBMobile</AssemblyName>
     <Product>QB MOBILE</Product>
     <AssemblyTitle>QB MOBILE</AssemblyTitle>
-    <Version>1.30.0</Version>
+    <Version>1.31.0</Version>
     <ApplicationIcon>app.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
