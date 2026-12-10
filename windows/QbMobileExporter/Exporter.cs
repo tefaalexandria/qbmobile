@@ -11,6 +11,10 @@ public class Exporter
 {
     readonly QbSession qb; readonly SqliteConnection db; readonly Action<string> log;
     readonly DateTime from, to; readonly string basis; readonly HashSet<string> toldNoTotal = new(); int skipped;
+    /// <summary>The build's own version, read from the assembly, so the string a file carries can never drift from the
+    /// program that wrote it.</summary>
+    static readonly string Version = typeof(Exporter).Assembly.GetName().Version is { } v ? v.ToString(3) : "0.0.0";
+
     public Exporter(QbSession qb, SqliteConnection db, DateTime from, DateTime to, bool cash, Action<string> log) { this.qb = qb; this.db = db; this.from = from; this.to = to; basis = cash ? "Cash" : "Accrual"; this.log = log; }
 
     static string T(XmlNode n, string path) => Enc.Fix(n?.SelectSingleNode(path)?.InnerText ?? "");
@@ -75,6 +79,7 @@ public class Exporter
             : "⚠ " + badTxns + " حركة سطورها مش متوازنة مع إجماليها (اللي فوق بالاسم) — دي مشكلة في قراءة سطور الحركة، مش في كويك بوكس.");
         log("  → سطور القيود (مدين/دائن): " + Cnt("SELECT COUNT(*) FROM txn_lines") + " سطر" + (noAccount > 0 ? "، منها " + noAccount + " سطر من غير حساب معروف" : "") + (skipped > 0 ? "، واستُبعد " + skipped + " سطر مش قابل للترحيل (زي سطور الإجمالي)" : ""));
         Reports();
+        ReportsMonthly();
         GlBalances();
         Reconcile();
         if (Cnt("SELECT COUNT(*) FROM accounts") == 0) log("⚠ تحذير: لا توجد حسابات في الملف — التصدير غير مكتمل.");
@@ -85,7 +90,7 @@ public class Exporter
     {
         log("بيانات الشركة…");
         var meta = new Dictionary<string, string> { ["format_version"] = "1", ["source"] = "QuickBooks Desktop (qbXML " + qb.Version + ")", ["company_file"] = Path.GetFileName(qb.CompanyFile),
-            ["export_date"] = DateTime.Now.ToString("s"), ["period_from"] = Ymd(from), ["period_to"] = Ymd(to), ["basis"] = basis, ["currency"] = "", ["currency_symbol"] = "", ["exporter"] = "QB MOBILE 1.28.0" };
+            ["export_date"] = DateTime.Now.ToString("s"), ["period_from"] = Ymd(from), ["period_to"] = Ymd(to), ["basis"] = basis, ["currency"] = "", ["currency_symbol"] = "", ["exporter"] = "QB MOBILE " + Version };
         try
         {
             var c = qb.QuerySimple("CompanyQueryRq", "CompanyRet").First();
@@ -691,23 +696,95 @@ public class Exporter
         catch (Exception e) { log("  → أرصدة دفتر الأستاذ غير متاحة: " + e.Message); }
     }
 
+    /// <summary>Every report he asked for, each defined once and asked for the period and then for each calendar month
+    /// inside it, so a month is a report QuickBooks wrote, not a figure the app computes. Two rules hold across all of
+    /// them: an as-of report (valuation, aging, party balances) takes a single ToReportDate and no report basis, because
+    /// QuickBooks faults on a basis for those; the rest take the range and the basis the export was run with.</summary>
+    (string key, string title, string rq, Func<DateTime, DateTime, string> inner)[] ReportDefs() => new (string, string, string, Func<DateTime, DateTime, string>)[]
+    {
+        ("pnl", "الأرباح والخسائر", "GeneralSummaryReportQueryRq", (a, b) => Summary("ProfitAndLossStandard", a, b, true)),
+        ("bs", "الميزانية العمومية", "GeneralSummaryReportQueryRq", (a, b) => Summary("BalanceSheetStandard", a, b, true)),
+        ("tb", "ميزان المراجعة", "GeneralSummaryReportQueryRq", (a, b) => Summary("TrialBalance", a, b, true)),
+        ("sales_by_customer", "المبيعات حسب العميل", "GeneralSummaryReportQueryRq", (a, b) => Summary("SalesByCustomerSummary", a, b, true)),
+        ("exp_by_vendor", "المشتريات حسب المورد", "GeneralSummaryReportQueryRq", (a, b) => Summary("ExpenseByVendorSummary", a, b, true)),
+        ("ar_aging", "أعمار ديون العملاء", "AgingReportQueryRq", (a, b) => "<AgingReportType>ARAgingSummary</AgingReportType><ReportPeriod><ToReportDate>" + Ymd(b) + "</ToReportDate></ReportPeriod>"),
+        ("ap_aging", "أعمار ديون الموردين", "AgingReportQueryRq", (a, b) => "<AgingReportType>APAgingSummary</AgingReportType><ReportPeriod><ToReportDate>" + Ymd(b) + "</ToReportDate></ReportPeriod>"),
+        // the report he named: as-of, no basis, and its rows carry the item, its on-hand quantity, its average cost and
+        // its asset value, which is what the items screen shows
+        ("inv_val", "تقييم المخزون", "GeneralSummaryReportQueryRq", (a, b) => AsOf("InventoryValuationSummary", b)),
+        // QuickBooks' own party balances, so a customer's balance is his document's figure and not a recomputation
+        ("cust_bal", "رصيد العملاء", "GeneralSummaryReportQueryRq", (a, b) => AsOf("CustomerBalanceSummary", b)),
+        ("vend_bal", "رصيد الموردين", "GeneralSummaryReportQueryRq", (a, b) => AsOf("VendorBalanceSummary", b)),
+        ("gl", "دفتر الأستاذ العام", "GeneralDetailReportQueryRq", (a, b) => "<GeneralDetailReportType>GeneralLedger</GeneralDetailReportType><ReportPeriod><FromReportDate>" + Ymd(a) + "</FromReportDate><ToReportDate>" + Ymd(b) + "</ToReportDate></ReportPeriod><ReportBasis>" + basis + "</ReportBasis>"),
+    };
+
+    string Summary(string type, DateTime a, DateTime b, bool withBasis) =>
+        "<GeneralSummaryReportType>" + type + "</GeneralSummaryReportType><ReportPeriod><FromReportDate>" + Ymd(a) + "</FromReportDate><ToReportDate>" + Ymd(b) + "</ToReportDate></ReportPeriod><SummarizeColumnsBy>TotalOnly</SummarizeColumnsBy>" + (withBasis ? "<ReportBasis>" + basis + "</ReportBasis>" : "");
+
+    static string AsOf(string type, DateTime b) =>
+        "<GeneralSummaryReportType>" + type + "</GeneralSummaryReportType><ReportPeriod><ToReportDate>" + Ymd(b) + "</ToReportDate></ReportPeriod><SummarizeColumnsBy>Total</SummarizeColumnsBy>";
+
+    /// <summary>Every bank/cash account in his chart: the cash register is one report per account, so حركة الخزينة is
+    /// the register QuickBooks prints for that account and not a list the app assembles from postings.</summary>
+    List<string> CashAccounts()
+    {
+        var list = new List<string>();
+        try
+        {
+            using var cmd = db.CreateCommand();
+            cmd.CommandText = "SELECT name FROM accounts WHERE is_bank=1 ORDER BY number, name";
+            using var r = cmd.ExecuteReader();
+            while (r.Read()) list.Add(r.GetString(0));
+        }
+        catch (Exception e) { log("  → حركة الخزينة: تعذّر قراءة حسابات الخزينة (" + e.Message + ")."); }
+        return list;
+    }
+
+    /// <summary>QuickBooks' Transaction Detail by Account for one account, over a range: the register, row by row.</summary>
+    string Register(string account, DateTime a, DateTime b) =>
+        "<GeneralDetailReportType>TransactionDetailByAccount</GeneralDetailReportType><ReportPeriod><FromReportDate>" + Ymd(a) +
+        "</FromReportDate><ToReportDate>" + Ymd(b) + "</ToReportDate></ReportPeriod><ReportAccountFilter><FullName>" +
+        System.Security.SecurityElement.Escape(account) + "</FullName></ReportAccountFilter>";
+
+    /// <summary>Every report this export asks QuickBooks for, for one range: the twelve reports and a register per cash
+    /// account. One list, so the period run and the monthly run can never ask for different things.</summary>
+    List<(string key, string title, string rq, string inner)> Jobs(DateTime a, DateTime b)
+    {
+        var list = ReportDefs().Select(d => (d.key, d.title, d.rq, d.inner(a, b))).ToList();
+        var i = 0;
+        foreach (var name in CashAccounts())
+        {
+            list.Add((i == 0 ? "cash_reg" : "cash_reg_" + (i + 1), "حركة الخزينة — " + name, "GeneralDetailReportQueryRq", Register(name, a, b)));
+            i++;
+        }
+        return list;
+    }
+
     void Reports()
     {
-        void Gen(string key, string title, string type) => Report(key, title, "GeneralSummaryReportQueryRq",
-            "<GeneralSummaryReportType>" + type + "</GeneralSummaryReportType><ReportPeriod><FromReportDate>" + Ymd(from) + "</FromReportDate><ToReportDate>" + Ymd(to) + "</ToReportDate></ReportPeriod><SummarizeColumnsBy>TotalOnly</SummarizeColumnsBy><ReportBasis>" + basis + "</ReportBasis>");
-        Gen("pnl", "الأرباح والخسائر", "ProfitAndLossStandard");
-        Gen("bs", "الميزانية العمومية", "BalanceSheetStandard");
-        Gen("tb", "ميزان المراجعة", "TrialBalance");
-        Gen("sales_by_customer", "المبيعات حسب العميل", "SalesByCustomerSummary");
-        Gen("exp_by_vendor", "المشتريات حسب المورد", "ExpenseByVendorSummary");
-        Report("ar_aging", "أعمار ديون العملاء", "AgingReportQueryRq", "<AgingReportType>ARAgingSummary</AgingReportType><ReportPeriod><ToReportDate>" + Ymd(to) + "</ToReportDate></ReportPeriod>");
-        Report("ap_aging", "أعمار ديون الموردين", "AgingReportQueryRq", "<AgingReportType>APAgingSummary</AgingReportType><ReportPeriod><ToReportDate>" + Ymd(to) + "</ToReportDate></ReportPeriod>");
-        Report("gl", "دفتر الأستاذ العام", "GeneralDetailReportQueryRq", "<GeneralDetailReportType>GeneralLedger</GeneralDetailReportType><ReportPeriod><FromReportDate>" + Ymd(from) + "</FromReportDate><ToReportDate>" + Ymd(to) + "</ToReportDate></ReportPeriod><ReportBasis>" + basis + "</ReportBasis>");
+        foreach (var d in Jobs(from, to)) Report(d.key, d.title, d.rq, d.inner);
         // cash and bank balances come straight from the account list (no separate report needed)
         var rows = new List<List<string>>(); double sum = 0;
         using (var cmd = db.CreateCommand()) { cmd.CommandText = "SELECT name,balance FROM accounts WHERE is_bank=1 ORDER BY name"; using var r = cmd.ExecuteReader(); while (r.Read()) { rows.Add(new() { r.GetString(0), r.GetDouble(1).ToString("0.00", CultureInfo.InvariantCulture) }); sum += r.GetDouble(1); } }
         rows.Add(new() { "الإجمالي", sum.ToString("0.00", CultureInfo.InvariantCulture) });
         Ins("INSERT OR REPLACE INTO reports VALUES('cash','أرصدة النقدية والبنوك','ok','',$c,$r)", ("$c", JsonSerializer.Serialize(new[] { "الحساب", "الرصيد" })), ("$r", JsonSerializer.Serialize(rows)));
+    }
+
+    /// <summary>The same reports, one calendar month at a time, stored under the period's key plus the month
+    /// ("pnl@2026-01"), so any month he picks is QuickBooks' own report for that month.</summary>
+    void ReportsMonthly()
+    {
+        var defs = Jobs(from, to).Count;
+        var months = 0;
+        for (var m = new DateTime(from.Year, from.Month, 1); m <= to; m = m.AddMonths(1))
+        {
+            var a = m < from ? from : m;
+            var b = m.AddMonths(1).AddDays(-1); if (b > to) b = to;
+            var ym = m.ToString("yyyy-MM");
+            foreach (var d in Jobs(a, b)) Report(d.key + "@" + ym, d.title + " — " + ym, d.rq, d.inner);
+            months++;
+        }
+        log("  → التقارير الشهرية: " + months + " شهر × " + defs + " تقرير");
     }
 
     /// <summary>yyyy-MM-dd, or dd/MM/yyyy or d/M/yyyy (as QuickBooks may answer) turned into yyyy-MM-dd.</summary>
@@ -730,6 +807,9 @@ public class Exporter
 
     void Report(string key, string title, string rq, string inner)
     {
+        // timed: what the report phase costs on his own PC, so the twelve-reports-times-thirteen-periods estimate is
+        // replaced by his measurement instead of my guess
+        var sw = System.Diagnostics.Stopwatch.StartNew();
         log(title + "…");
         try
         {
@@ -750,7 +830,7 @@ public class Exporter
                 if (line.Any(x => x != "")) rows.Add(line);
             }
             if (cols2.Count > 0 && cols2[0] == "") cols2[0] = "البند";
-            log("  → تقرير " + title + ": " + rows.Count + " سطر");
+            log("  → تقرير " + title + ": " + rows.Count + " سطر، في " + sw.Elapsed.TotalSeconds.ToString("0.0") + " ثانية");
             // the as-of date and the moment QuickBooks answered, per report: two reports pulled at different times can
             // legitimately disagree, and this is what proves it instead of guessing
             // QuickBooks does not echo the report period back in ReportRet, so the as-of date is the end date we asked
