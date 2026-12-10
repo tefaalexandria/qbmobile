@@ -144,4 +144,4 @@ object Update {
             return c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }.take(65536)
         } finally { try { c.disconnect() } catch (_: Throwable) { } }
     }
-                           }
+}
