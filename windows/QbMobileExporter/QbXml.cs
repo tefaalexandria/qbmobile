@@ -12,6 +12,8 @@ public class QbSession : IDisposable
     public string ProgIdUsed = "";
     public Action<string> Log;
     public System.Text.StringBuilder Requests = new();
+    /// <summary>Checked before every request, so a stop never lands in the middle of one.</summary>
+    public CancellationToken Token = CancellationToken.None;
     bool probed; bool probedBytes;
 
     /// <summary>Lists registered ProgIDs that start with QBXML (32-bit registry view) to help diagnose a missing component.</summary>
@@ -242,9 +244,9 @@ public class QbSession : IDisposable
         qbwPath = string.IsNullOrWhiteSpace(qbwPath) ? "" : qbwPath; // only ever a string; we never open the .qbw ourselves
         // Nothing running and no path: starting QuickBooks now would leave an empty window behind. Ask for the path first.
         if (!running && qbwPath == "")
-            throw new Exception("كويك بوكس غير مفتوح، ومفيش مسار لملف الشركة. اكتب مسار ملف .QBW في الخانة (من الملف: Shift + كليك يمين ← Copy as path) عشان البرنامج يفتح الشركة، أو افتح كويك بوكس على الشركة الأول ثم اضغط تصدير.");
+            throw new Exception("كويك بوكس غير مفتوح، ومفيش مسار محفوظ لملف الشركة. افتح الشركة في كويك بوكس ثم اضغط تصدير.");
         if (noCompany && qbwPath == "")
-            throw new Exception("كويك بوكس مفتوح لكن لا توجد شركة مفتوحة فيه (No Company Open)، ومفيش مسار لملف الشركة. اكتب مسار ملف .QBW في الخانة، أو افتح الشركة من داخل كويك بوكس، ثم اضغط تصدير.");
+            throw new Exception("كويك بوكس مفتوح لكن لا توجد شركة مفتوحة فيه (No Company Open). افتح الشركة في كويك بوكس ثم اضغط تصدير.");
         Type t = null; var tried = new List<string>();
         foreach (var id in ProgIds) { t = Type.GetTypeFromProgID(id); tried.Add(id + (t != null ? " ✓" : " ✗")); if (t != null) { ProgIdUsed = id; break; } }
         if (t == null) throw new Exception("مكوّن QBXMLRP2 غير مسجّل في ويندوز. جرّبنا: " + string.Join("، ", tried) + ". " + FindRegistered() +
@@ -331,6 +333,7 @@ public class QbSession : IDisposable
     }
     public XmlDocument Send(string body)
     {
+        if (Token.IsCancellationRequested) throw new ExportCancelled();
         var req = "<?xml version=\"1.0\" encoding=\"utf-8\"?><?qbxml version=\"" + Version + "\"?><QBXML><QBXMLMsgsRq onError=\"stopOnError\">" + body + "</QBXMLMsgsRq></QBXML>";
         Requests.Append(req).Append("\r\n\r\n");
         string resp;
@@ -405,4 +408,10 @@ public class QbSession : IDisposable
             catch (Exception ex) { Log?.Invoke("تعذّر قفل نسخة كويك بوكس (pid=" + p2.Id + "): " + ex.Message); }
         }
     }
+}
+
+/// <summary>Thrown before a request when the run has been stopped. It is not an error: nothing was written.</summary>
+public class ExportCancelled : Exception
+{
+    public ExportCancelled() : base("stopped") { }
 }

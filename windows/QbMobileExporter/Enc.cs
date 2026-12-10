@@ -22,7 +22,7 @@ public static class Enc
             cp1256 = Encoding.GetEncoding(1256);
             cp1256Strict = Encoding.GetEncoding(1256, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
         }
-        catch (Exception e) { cp1256 = null; cp1256Strict = null; Log?.Invoke("⚠ تعذّر تجهيز ترميز 1256: " + e.Message); }
+        catch (Exception e) { cp1256 = null; cp1256Strict = null; Log?.Invoke("⚠ تعذّر تجهيز ترميز النصوص العربية."); Diag.Say("تعذّر تجهيز ترميز 1256: " + e); }
     }
 
     static int Arabic(string s) { int n = 0; foreach (var c in s) if (c >= '\u0600' && c <= '\u06FF') n++; return n; }
@@ -77,13 +77,13 @@ public static class Enc
             if (!toldSample)
             {
                 toldSample = true;
-                Log?.Invoke("↺ صحّحت ترميز: أكواد قبل " + HexProbe(s) + " | بعد " + HexProbe(r) + " | النص قبل [" + Cut(s) + "] بعد [" + Cut(r) + "]");
+                Diag.Say("↺ صحّحت ترميز: أكواد قبل " + HexProbe(s) + " | بعد " + HexProbe(r) + " | النص قبل [" + Cut(s) + "] بعد [" + Cut(r) + "]");
             }
         }
         else if (k == Kind.Rejected && !toldReject)
         {
             toldReject = true;
-            Log?.Invoke("• نص غير لاتيني لم أُصلحه (التحقق رفضه): أكواد " + HexProbe(s) + " | النص [" + Cut(s) + "]");
+            Diag.Say("• نص غير لاتيني لم أُصلحه (التحقق رفضه): أكواد " + HexProbe(s) + " | النص [" + Cut(s) + "]");
         }
         return r;
     }
@@ -116,5 +116,9 @@ public static class Enc
 
     static string Cut(string x) => (x.Length > 70 ? x.Substring(0, 70) : x).Replace("\r", " ").Replace("\n", " ");
 
-    public static string Summary => fixedCount == 0 ? "لم يُحتج تصحيح ترميز في هذه الجلسة." : "صُحّح ترميز " + fixedCount + " نصًا قادمًا من كويك بوكس.";
+    /// <summary>One short line for him: a count he can read, no code points and no before/after samples. The sample
+    /// that proves which shape QuickBooks sent lives in the step log (see Diag).</summary>
+    public static string Summary => fixedCount == 0
+        ? "مفيش نص عربي احتاج تصحيح ترميز في الجلسة دي."
+        : "صحّحت ترميز " + fixedCount.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) + " نص عربي.";
 }

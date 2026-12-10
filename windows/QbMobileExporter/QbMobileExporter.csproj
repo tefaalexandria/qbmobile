@@ -10,9 +10,12 @@
     <AssemblyName>QBMobile</AssemblyName>
     <Product>QB MOBILE</Product>
     <AssemblyTitle>QB MOBILE</AssemblyTitle>
-    <Version>1.37.1</Version>
+    <Version>1.39.11</Version>
     <ApplicationIcon>app.ico</ApplicationIcon>
   </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="logo.png" />
+  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.11" />
     <PackageReference Include="Microsoft.CSharp" Version="4.7.0" />

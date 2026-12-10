@@ -12,9 +12,14 @@ import java.util.Locale
 object C {
     const val GREEN = 0xFF0B5D4B.toInt(); const val GREEN_L = 0xFFE4F1EE.toInt(); const val BG = 0xFFF4F6F5.toInt()
     const val TEXT = 0xFF1C2B27.toInt(); const val MUTED = 0xFF6B7A76.toInt(); const val RED = 0xFFB3261E.toInt(); const val BLUE = 0xFF1E5AA8.toInt(); const val ORANGE = 0xFFC76A00.toInt()
+    // QuickBooks' own chrome, the same values the Windows exporter uses: the slate-teal header, the toolbar band,
+    // the light title ground, the status strip and the two text tones.
+    const val QB_RAIL = 0xFF558996.toInt(); const val QB_RAIL_D = 0xFF4E8693.toInt(); const val QB_BAND = 0xFFACCAD2.toInt()
+    const val QB_TITLE = 0xFFECF5FA.toInt(); const val QB_STATUS = 0xFFD7E2E4.toInt(); const val QB_LINE = 0xFFCFDFE6.toInt()
+    const val QB_INK = 0xFF1A2A30.toInt(); const val QB_MUTED = 0xFF4A6068.toInt(); const val QB_TEAL = 0xFF2E6572.toInt()
 }
 private val fmt = DecimalFormat("#,##0.00", DecimalFormatSymbols(Locale.US))
-fun money(v: Double) = fmt.format(v)
+fun money(v: Double) = fmt.format(if (Math.abs(v) < 0.005) 0.0 else v)
 
 class Ui(val ctx: Context) {
     val d = ctx.resources.displayMetrics.density

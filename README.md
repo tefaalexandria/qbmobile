@@ -13,8 +13,10 @@
 
 لو مش عايز تبني حاجة، فيه إصدارات جاهزة في صفحة Releases:
 
-- `v1.37.1` — إصدار المصدّر (Windows) لوحده، وفيه `qbmobile-windows-1.37.1.zip` (فيه `QBMobile.exe` و `e_sqlite3.dll`، فك الضغط وشغّل `QBMobile.exe`) وكود المصدر في `qbmobile-windows-1.37.1-source.zip`. بيصلّح عيب في 1.37.0: مبالغ المستندات كانت بتطلع فاضية في الشركات اللي حسابات العملاء والموردين فيها جوّه حساب أب.
-- `v1.37.0` — المصدّر والتطبيق مع بعض: `qbmobile-windows-1.37.0.zip` و `qbmobile-android-1.37.0.apk` اللي يتسطّب على الموبايل مباشرة، وكود المصدر للنصّين في `qbmobile-windows-1.37.0-source.zip` و `qbmobile-android-1.37.0-source.zip`. ده لسه آخر إصدار للتطبيق (أندرويد).
+- `v1.39.11` — إصدار المصدّر (Windows) الحالي: `qbmobile-windows-1.39.11.zip` (فيه `QBMobile.exe` و `e_sqlite3.dll` و `selftest.bat`، فك الضغط وشغّل `QBMobile.exe`) وكود المصدر في `qbmobile-windows-1.39.11-source.zip`.
+- `v1.38.6` — إصدار التطبيق (أندرويد) الحالي: `qbmobile-android-1.38.6.apk` اللي يتسطّب على الموبايل مباشرة، وكود المصدر في `qbmobile-android-1.38.6-source.zip`.
+- `v1.37.1` — إصدار ويندوز قديم، المصدّر لوحده وكود المصدر بتاعه.
+- `v1.37.0` — إصدار قديم، المصدّر والتطبيق مع بعض وكود المصدر للنصّين.
 - `v1.31.0` — إصدار أقدم، المصدّر والتطبيق وكود المصدر بتاع المصدّر.
 - `windows-1.30.0` — إصدار ويندوز قديم (zip وكود المصدر).
 - `windows-1.29.0` — إصدار ويندوز أقدم، ملف zip فيه `QBMobile.exe` و `e_sqlite3.dll`.
@@ -22,7 +24,7 @@
 
 المصدّر والتطبيق كل واحد بيتحدّث لوحده برقم إصداره، فمش لازم رقم المصدّر يطابق رقم التطبيق.
 
-ولو عايز تبني بنفسك: مشروع الويندوز بيتبني بـ `dotnet publish -c Release -r win-x86 --self-contained false -p:PublishSingleFile=true`، والملف المضغوط في الإصدار هو `QBMobile.exe` مع `e_sqlite3.dll` من المخرجات دي. ومشروع الأندرويد بيتبني أوفلاين بـ Gradle wrapper اللي جوّا المشروع.
+ولو عايز تبني بنفسك: مشروع الويندوز بيتبني بـ `dotnet publish -c Release -r win-x86 --self-contained false -p:PublishSingleFile=true`، والملف المضغوط في الإصدار هو `QBMobile.exe` مع `e_sqlite3.dll` من المخرجات دي، ومعاهم `selftest.bat` اللي بيشغّل `QBMobile.exe --selftest`. ومشروع الأندرويد بيتبني أوفلاين بـ Gradle wrapper اللي جوّا المشروع.
 
 كل إصدار مكتوب في وصفه بصمة SHA-256 بتاعة الملف، تقدر تتأكد بيها إن اللي نزّلته هو نفسه.
 

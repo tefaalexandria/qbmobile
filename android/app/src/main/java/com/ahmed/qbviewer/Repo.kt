@@ -34,6 +34,19 @@ class Repo(private val file: File) {
         return q("SELECT id,name,phone,address,balance FROM $kind $where ORDER BY $order", "%$query%") { Party(it.getString(0), it.getString(1), it.getString(2) ?: "", it.getString(3) ?: "", it.getDouble(4)) }
     }
     fun accounts(query: String) = q("SELECT id,number,name,type,balance,is_bank FROM accounts WHERE name LIKE ? OR number LIKE ? ORDER BY number", "%$query%", "%$query%") { Account(it.getString(0), it.getString(1), it.getString(2), it.getString(3), it.getDouble(4), it.getInt(5) == 1) }
+    /** Account type by name, for the trial balance's own labels: the full path first, then the leaf after the colon. */
+    fun accountTypes(): Map<String, String> {
+        val m = HashMap<String, String>()
+        q("SELECT name,type FROM accounts") {
+            val n = it.getString(0).trim(); val t = it.getString(1) ?: ""
+            if (n != "" && t != "") {
+                m[n] = t
+                val leaf = n.substringAfterLast(':').trim()
+                if (leaf != "" && leaf != n && !m.containsKey(leaf)) m[leaf] = t
+            }
+        }
+        return m
+    }
     /** Files from the exporter before the four-field build have no account_id/item columns; both must open. */
     private fun hasCol(t: String, c: String): Boolean = db.rawQuery("PRAGMA table_info($t)", null).use { cur ->
         var f = false; while (cur.moveToNext()) if (cur.getString(1) == c) f = true; f }
@@ -97,7 +110,8 @@ class Repo(private val file: File) {
 
     /** One dated posting line out of the general ledger report the file carries, already matched to the chart of
      *  accounts. QuickBooks wrote every one of these lines, so every figure a statement shows is a sum of them. */
-    class GlLine(val date: String, val accountId: String, val type: String, val debit: Double, val credit: Double)
+    class GlLine(val date: String, val accountId: String, val type: String, val debit: Double, val credit: Double,
+                 val ref: String = "", val party: String = "")
 
     private fun glNorm(n: String): String {
         val t = n.trim()
@@ -131,12 +145,20 @@ class Repo(private val file: File) {
             val dr = r.getOrNull(8)?.replace(",", "")?.trim()?.toDoubleOrNull() ?: 0.0
             val cr = r.getOrNull(9)?.replace(",", "")?.trim()?.toDoubleOrNull() ?: 0.0
             if (dr == 0.0 && cr == 0.0) continue
-            out.add(GlLine(d.take(10), cur.id, cur.type, dr, cr))
+            out.add(GlLine(d.take(10), cur.id, cur.type, dr, cr,
+                r.getOrNull(3)?.trim() ?: "", r.getOrNull(5)?.trim() ?: ""))
         }
         out
     }
 
     fun hasLedgerLines(): Boolean = glLineCache.isNotEmpty()
+
+    /** The ledger line that carries this amount on this account, so a report's own discrepancy can be named by the
+     *  voucher behind it. Null when the ledger has no such line: then the difference is stated without a voucher. */
+    fun glVoucher(accountId: String, amount: Double): GlLine? = glLineCache.firstOrNull {
+        it.accountId == accountId && (Math.abs(Math.abs(it.debit) - Math.abs(amount)) < 0.005 ||
+            Math.abs(Math.abs(it.credit) - Math.abs(amount)) < 0.005)
+    }
 
     internal fun metaForTest(): Map<String, String> = meta()
 
@@ -284,8 +306,23 @@ class Repo(private val file: File) {
         Report(it.getString(0), it.getString(1), it.getString(2), it.getString(3) ?: "", jlist(it.getString(4)).map { r -> r.toString() }, emptyList())
     }
 
-    fun reportRows(key: String): List<List<String>> =
-        q("SELECT rows FROM reports WHERE key=?", key) { parseRows(it.getString(0)) }.firstOrNull() ?: emptyList()
+    /** A report's rows are one text cell in the file, and Android cannot load a cell larger than its cursor window into
+     *  a row: the general ledger alone is over 3.6 million characters, and reading it in one go threw
+     *  SQLiteBlobTooBigException. The cell is read in slices and joined, so every report opens. */
+    fun reportRows(key: String): List<List<String>> {
+        val sb = StringBuilder()
+        var at = 0
+        while (true) {
+            val part = q("SELECT substr(rows, ?, 131072) FROM reports WHERE key=?", (at + 1).toString(), key) { c ->
+                if (c.isNull(0)) null else c.getString(0)
+            }.firstOrNull()
+            if (part == null || part.isEmpty()) break
+            sb.append(part)
+            at += part.length
+            if (part.length < 131072) break
+        }
+        return parseRows(sb.toString())
+    }
     /** A file exported before the counterpart lines existed has no AR or AP side at all, so a balance sheet built
      *  from it would be incomplete. The app says so instead of showing a number. */
     fun hasCounterparts(): Boolean = try {

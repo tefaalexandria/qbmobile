@@ -81,8 +81,12 @@ class AboutTest {
         val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         a.openAbout(); settle()
         val t = texts(a)
-        assertTrue("the office line must be on the screen:\n$t", t.contains("مكتب أحمد توفيق للمحاسبة"))
-        assertTrue(t.contains("أحمد توفيق — محاسب قانوني"))
+        assertTrue("the office row is gone at his request:\n$t", !t.contains("مكتب أحمد توفيق للمحاسبة"))
+        // The designer is the first row of the card now, with his name beside it, and the two lines that used to sit
+        // under the mark are gone.
+        assertTrue("the designer row:\n$t", t.contains("تصميم") && t.contains("المحاسب القانوني أحمد توفيق"))
+        assertTrue("the old accountant row is gone:\n$t", !t.contains("أحمد توفيق — محاسب قانوني"))
+        assertTrue("designer row comes before the place row:\n$t", t.indexOf("تصميم") < t.indexOf("الإسكندرية"))
         assertTrue(t.contains("الإسكندرية"))
         assertTrue(t.contains("01270180195"))
         assertTrue(t.contains("ebnalex@gmail.com"))

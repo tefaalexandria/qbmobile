@@ -19,26 +19,85 @@ public static class WinUpdate
     /// <summary>The published file: {"version":"1.29.0","url":"…zip","sha256":"…"}.</summary>
     public const string UrlVersion = "https://drive.google.com/uc?export=download&id=1sxWfAYaXJtM-tiU2JBKIWeMBgJILPAr_";
 
-    public static string Current => Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.0.0";
+    public static string Current => AppVersion.Text;
+
+    /// <summary>The one line the log opens with: the same three-part version the update check compares.</summary>
+    public static string VersionLine() => "إصدار البرنامج: " + Current;
 
     public sealed class Info { public string Version = ""; public string Url = ""; public string Sha = ""; }
 
-    /// <summary>Reads the published file. Null when it cannot be read or when this build is already the newest.</summary>
-    public static Info Check(string endpoint = UrlVersion, string? current = null)
+    public enum CheckState { Newer, UpToDate, Failed }
+
+    /// <summary>What the check found: a newer build, the published version we already run, or why the file could not be read.</summary>
+    public sealed class CheckResult
     {
+        public CheckState State = CheckState.Failed;
+        public Info Info;
+        public string Remote = "";     // the published version, when the file was readable
+        public string Installed = "";  // the version this program runs
+        public string Reason = "";     // short plain Arabic, for the log line
+        public string Detail = "";     // what was actually seen: HTTP status, exception type, head of the body
+    }
+
+    /// <summary>Reads the published file and says which of the three things happened. Never throws.</summary>
+    public static CheckResult Check(string endpoint = UrlVersion, string? current = null)
+    {
+        var installed = current ?? Current;
+        var r = new CheckResult { Installed = installed };
+        var got = Get(endpoint);
+        // the host sometimes answers with a page instead of the file; follow its own form once, the way the zip download does
+        if (got.Ok && LooksLikePage(got.Body))
+        {
+            var next = ConfirmUrl(endpoint, got.Body);
+            if (!string.IsNullOrEmpty(next) && next != endpoint) got = Get(next);
+        }
+        if (!got.Ok)
+        {
+            r.Reason = "مش قادر أوصل لملف التحديث";
+            r.Detail = got.Detail;
+            return r;
+        }
+        if (LooksLikePage(got.Body))
+        {
+            r.Reason = "ملف التحديث رجع صفحة ويب مش بيانات";
+            r.Detail = got.Detail + "، أول 80 حرف: " + Head(got.Body);
+            return r;
+        }
+        string v, u, s;
         try
         {
-            var text = Get(endpoint);
-            if (string.IsNullOrWhiteSpace(text)) return null;
-            using var doc = JsonDocument.Parse(text);
+            using var doc = JsonDocument.Parse(got.Body);
             var o = doc.RootElement;
-            var v = o.TryGetProperty("version", out var ve) ? ve.GetString() ?? "" : "";
-            var u = o.TryGetProperty("url", out var ue) ? ue.GetString() ?? "" : "";
-            var s = o.TryGetProperty("sha256", out var se) ? se.GetString() ?? "" : "";
-            if (v == "" || u == "") return null;
-            return Newer(v, current ?? Current) ? new Info { Version = v, Url = u, Sha = s } : null;
+            v = o.TryGetProperty("version", out var ve) ? ve.GetString() ?? "" : "";
+            u = o.TryGetProperty("url", out var ue) ? ue.GetString() ?? "" : "";
+            s = o.TryGetProperty("sha256", out var se) ? se.GetString() ?? "" : "";
         }
-        catch { return null; }
+        catch (Exception e)
+        {
+            r.Reason = "الرد مش بيانات مفهومة";
+            r.Detail = got.Detail + "، " + e.GetType().Name + "، أول 80 حرف: " + Head(got.Body);
+            return r;
+        }
+        if (v == "" || u == "")
+        {
+            r.Reason = "ملف التحديث ناقص (مفيش نسخة أو رابط)";
+            r.Detail = got.Detail + "، أول 80 حرف: " + Head(got.Body);
+            return r;
+        }
+        r.Remote = v;
+        if (Newer(v, installed)) { r.State = CheckState.Newer; r.Info = new Info { Version = v, Url = u, Sha = s }; }
+        else r.State = CheckState.UpToDate;
+        return r;
+    }
+
+    static bool LooksLikePage(string body) => body != null && body.TrimStart().StartsWith("<");
+
+    /// <summary>The head of a response body, for the log: one line, 80 characters at most.</summary>
+    static string Head(string body)
+    {
+        if (string.IsNullOrEmpty(body)) return "(فاضي)";
+        var t = Regex.Replace(body, "\\s+", " ").Trim();
+        return t.Length <= 80 ? t : t[..80] + "…";
     }
 
     /// <summary>True when the published version is ahead of the installed one, compared by number, not by text.</summary>
@@ -172,14 +231,31 @@ public static class WinUpdate
         catch { return false; }
     }
 
-    static string Get(string url)
+    sealed class Resp { public bool Ok; public int Status; public string Body = ""; public string Detail = ""; }
+
+    /// <summary>One GET with a 20 s timeout and a single retry. Keeps the status and the exception instead of swallowing them.</summary>
+    static Resp Get(string url)
     {
-        try
+        var last = new Resp { Detail = "مفيش محاولة اتنفذت" };
+        for (var attempt = 1; attempt <= 2; attempt++)
         {
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("QBMOBILE-Windows");
-            return http.GetStringAsync(url).GetAwaiter().GetResult();
+            try
+            {
+                using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+                http.DefaultRequestHeaders.UserAgent.ParseAdd("QBMOBILE-Windows");
+                using var resp = http.GetAsync(url).GetAwaiter().GetResult();
+                var body = resp.Content.ReadAsStringAsync().GetAwaiter().GetResult() ?? "";
+                var status = (int)resp.StatusCode;
+                if (resp.IsSuccessStatusCode) return new Resp { Ok = true, Status = status, Body = body, Detail = "HTTP " + status };
+                last = new Resp { Status = status, Body = body, Detail = "HTTP " + status };
+            }
+            catch (Exception e)
+            {
+                var x = e is AggregateException ae && ae.InnerException != null ? ae.InnerException : e;
+                last = new Resp { Detail = x.GetType().Name + ": " + x.Message };
+            }
+            if (attempt == 1) Thread.Sleep(700);
         }
-        catch { return ""; }
+        return last;
     }
 }

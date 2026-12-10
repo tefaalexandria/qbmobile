@@ -60,9 +60,9 @@ class DatePickerTest {
         check("دليل الحسابات", 1) { a.openAccounts() }
         check("دفتر الأستاذ", 2) { a.openAccounts(); a.openAccount("الخزينة") }
         check("كشف حساب عميل", 2) { a.nav(0); a.nav(4) }
-        check("الأرباح والخسائر", 1) { a.openReportByKey("pnl") }
-        check("الميزانية", 1) { a.openReportByKey("bs") }
-        check("ميزان المراجعة", 1) { a.openReportByKey("tb") }
+        check("قائمة الدخل", 1) { a.openReportByKey("pnl") }
+        // الميزانية and ميزان المراجعة are now QuickBooks' own reports as exported, one dated snapshot each: there is
+        // no range to choose on them, so there is no date field to tap. The date they carry is QuickBooks' own as-of.
     }
 
     /** The period card as he sees it on a balances screen. */

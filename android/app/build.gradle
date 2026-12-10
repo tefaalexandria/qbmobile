@@ -3,7 +3,7 @@ android {
     namespace 'com.ahmed.qbviewer'
     compileSdk 34
     testOptions { unitTests.all { jvmArgs '--add-opens=java.base/java.io=ALL-UNNAMED' } }
-    defaultConfig { applicationId 'com.ahmed.qbviewer'; minSdk 24; targetSdk 34; versionCode 34; versionName '1.37.0' }
+    defaultConfig { applicationId 'com.ahmed.qbviewer'; minSdk 24; targetSdk 34; versionCode 50; versionName '1.38.6' }
     buildTypes { release { minifyEnabled false } }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = '17' }

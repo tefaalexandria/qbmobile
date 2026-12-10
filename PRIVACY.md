@@ -1,6 +1,6 @@
 # Privacy Policy / سياسة الخصوصية - QB MOBILE
 
-Applies to version 1.37.0.
+Applies to versions 1.39.11 (Windows exporter) and 1.38.6 (Android app).
 
 ## English
 

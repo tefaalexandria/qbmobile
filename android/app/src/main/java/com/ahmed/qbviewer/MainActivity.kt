@@ -82,11 +82,11 @@ class MainActivity : Activity() {
     override fun onBackPressed() { if (stack.size > 1) { stack.removeAt(stack.size - 1); show() } else super.onBackPressed() }
     override fun onDestroy() { repo?.close(); super.onDestroy() }
 
-    private fun page(title: String, body: View, scroll: Boolean = true): View {
+    private fun page(title: String, body: View, scroll: Boolean = true, barColor: Int = C.GREEN): View {
         if (screenTitle.isBlank()) screenTitle = title
         val bar = ui.row(
             ui.text(title, 18f, Color.WHITE, true).apply { layoutParams = ui.lp(0, -2, 1f) }
-        ).apply { setBackgroundColor(C.GREEN); setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14)); if (stack.size > 1) addView(TextView(this@MainActivity).apply { text = "‹ رجوع"; setPadding(0, 0, ui.dp(12), 0); setTextColor(Color.WHITE); textSize = 15f; setOnClickListener { onBackPressed() } }, 0) }
+        ).apply { setBackgroundColor(barColor); setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14)); if (stack.size > 1) addView(TextView(this@MainActivity).apply { text = "‹ رجوع"; setPadding(0, 0, ui.dp(12), 0); setTextColor(Color.WHITE); textSize = 15f; setOnClickListener { onBackPressed() } }, 0) }
         val content = if (scroll) ScrollView(this).apply { addView(body) } else body
         return ui.col(bar, content.apply { layoutParams = ui.lp(-1, 0, 1f) })
     }
@@ -436,50 +436,64 @@ class MainActivity : Activity() {
             .show()
     }
 
+    /** The About screen in QuickBooks' own palette, and in his order: the mark, the name, the version, then the
+     * rows, with the designer as the first row rather than a line under the mark. */
     private fun about(): View {
         val v = versionName()
-        fun gap(h: Int = 10) = View(this).apply { layoutParams = ui.lp(-1, ui.dp(h)) }
+        fun gap(h: Int = 12) = View(this).apply { layoutParams = ui.lp(-1, ui.dp(h)) }
+        fun card(inner: View, pad: Int = 16) = FrameLayout(this).apply {
+            background = ui.bg(Color.WHITE, 10, C.QB_LINE)
+            setPadding(ui.dp(pad), ui.dp(pad), ui.dp(pad), ui.dp(pad))
+            addView(inner)
+        }
+        fun hair() = View(this).apply { setBackgroundColor(0xFFE2ECEF.toInt()); layoutParams = ui.lp(-1, 1) }
         fun line(k: String, value: String, ltr: Boolean = false, onTap: (() -> Unit)? = null) = ui.row(
-            ui.text(k, 12f, C.MUTED).apply { layoutParams = ui.lp(ui.dp(74), -2) },
-            ui.text(value, 14f, if (onTap != null) C.GREEN else C.TEXT, true).apply {
+            ui.text(k, 12f, C.QB_MUTED).apply { layoutParams = ui.lp(ui.dp(76), -2) },
+            ui.text(value, 13.5f, if (onTap != null) C.QB_TEAL else C.QB_INK, true).apply {
                 layoutParams = ui.lp(0, -2, 1f)
                 if (ltr) textDirection = View.TEXT_DIRECTION_LTR
                 if (onTap != null) setOnClickListener { onTap() }
             }
-        ).apply { setPadding(0, ui.dp(6), 0, ui.dp(6)) }
+        ).apply { setPadding(0, ui.dp(9), 0, ui.dp(9)) }
         fun open(i: Intent, fail: String) { try { startActivity(i) } catch (e: Throwable) { Toast.makeText(this, fail, Toast.LENGTH_LONG).show() } }
 
-        val head = ui.card(ui.col(
-            ui.text("QB MOBILE", 26f, C.GREEN, true, true),
-            ui.text("الإصدار $v", 13f, C.MUTED, false, true).apply { layoutParams = ui.lp(m = intArrayOf(0, 4, 0, 0)) }
-        ), 16)
+        val logo = ImageView(this).apply {
+            setImageResource(R.drawable.logo)
+            adjustViewBounds = true
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            contentDescription = null
+            layoutParams = ui.lp(ui.dp(196), -2).apply { gravity = Gravity.CENTER_HORIZONTAL }
+        }
+        val head = card(ui.col(
+            logo,
+            ui.text("QB MOBILE", 24f, C.QB_TEAL, true, true).apply { layoutParams = ui.lp(m = intArrayOf(0, 10, 0, 0)) },
+            ui.text("الإصدار $v", 12.5f, C.QB_MUTED, false, true).apply { layoutParams = ui.lp(m = intArrayOf(0, 3, 0, 0)) }
+        ), 18)
 
-        val details = ui.card(ui.col(
-            line("المكتب", "مكتب أحمد توفيق للمحاسبة"),
-            ui.divider(),
-            line("المحاسب", "أحمد توفيق — محاسب قانوني"),
-            ui.divider(),
+        val details = card(ui.col(
+            line("تصميم", "المحاسب القانوني أحمد توفيق"),
+            hair(),
             line("المكان", "الإسكندرية"),
-            ui.divider(),
+            hair(),
             line("موبايل", "01270180195", ltr = true) { open(Intent(Intent.ACTION_DIAL, Uri.parse("tel:01270180195")), "مفيش تطبيق تليفون على الجهاز") },
-            ui.divider(),
+            hair(),
             line("الإيميل", "ebnalex@gmail.com", ltr = true) { open(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:ebnalex@gmail.com")), "مفيش تطبيق إيميل على الجهاز") },
-            ui.divider(),
+            hair(),
             line("GitHub", "github.com/tefaalexandria", ltr = true) { open(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/tefaalexandria")), "مفيش متصفح على الجهاز") }
-        ))
+        ), 14)
 
-        val status = ui.text("", 13f, C.MUTED, false, true).apply { layoutParams = ui.lp(m = intArrayOf(0, 10, 0, 0)) }
+        val status = ui.text("", 13f, C.QB_MUTED, false, true).apply { layoutParams = ui.lp(m = intArrayOf(0, 10, 0, 0)) }
         var busy = false
         val btn = ui.button("ابحث عن تحديث", false) {
             if (busy) return@button
             busy = true
-            status.setTextColor(C.MUTED); status.text = "بجرب أتصل…"
+            status.setTextColor(C.QB_MUTED); status.text = "بجرب أتصل…"
             thread {
                 val r = Update.check(v, versionCode())
                 runOnUiThread {
                     when (r) {
                         is Update.Result.Newer -> {
-                            status.setTextColor(C.GREEN)
+                            status.setTextColor(C.QB_TEAL)
                             status.text = "فيه إصدار أحدث: ${r.info.version}"
                             askInstallPermission {
                                 status.text = "بنزّل التحديث… 0%"
@@ -492,7 +506,7 @@ class MainActivity : Activity() {
                                     runOnUiThread {
                                         busy = false
                                         if (f != null) {
-                                            status.setTextColor(C.GREEN)
+                                            status.setTextColor(C.QB_TEAL)
                                             status.text = "التنزيل خلص (${r.info.version}). هيفتح مُثبّت أندرويد، اضغط «تثبيت»."
                                             installApk(f)
                                         } else {
@@ -504,21 +518,26 @@ class MainActivity : Activity() {
                             }
                             if (!installAllowed()) { busy = false; status.text = "فيه إصدار أحدث: ${r.info.version} — محتاج إذن مرة واحدة عشان ينزّل التحديث." }
                         }
-                        Update.Result.Latest -> { busy = false; status.setTextColor(C.GREEN); status.text = "انت على آخر إصدار." }
+                        Update.Result.Latest -> { busy = false; status.setTextColor(C.QB_TEAL); status.text = "انت على آخر إصدار." }
                         else -> { busy = false; status.setTextColor(C.ORANGE); status.text = "مش قادر أتأكد من التحديث دلوقتي. جرّب تاني بعدين." }
                     }
                 }
             }
-        }.apply { layoutParams = ui.lp(h = ui.dp(48)) }
+        }.apply {
+            layoutParams = ui.lp(h = ui.dp(46))
+            background = ui.bg(C.QB_RAIL, 8, C.QB_RAIL_D)
+            setTextColor(Color.WHITE)
+        }
 
-        val upd = ui.card(ui.col(
-            ui.text("التحديث", 14f, C.TEXT, true),
-            ui.text("التطبيق مش بيتصل بالإنترنت غير لما تضغط الزرار ده. باقي الشاشات بتشتغل بدون إنترنت خالص.", 11.5f, C.MUTED).apply { layoutParams = ui.lp(m = intArrayOf(0, 5, 0, 10)) },
+        val upd = card(ui.col(
+            ui.text("التحديث", 14f, C.QB_INK, true),
+            ui.text("التطبيق مش بيتصل بالإنترنت غير لما تضغط الزرار ده. باقي الشاشات بتشتغل بدون إنترنت خالص.", 11.5f, C.QB_MUTED).apply { layoutParams = ui.lp(m = intArrayOf(0, 5, 0, 10)) },
             btn, status
-        ))
+        ), 14)
 
         val c = ui.col(head, gap(), details, gap(), upd)
-        return page("عن التطبيق", pad(c))
+        val body = pad(c).apply { setBackgroundColor(C.QB_TITLE) }
+        return page("عن التطبيق", body, barColor = C.QB_RAIL)
     }
 
     // ---------- generic searchable list ----------
@@ -615,11 +634,8 @@ class MainActivity : Activity() {
         val head = ui.card(ui.col(ui.text(p.name, 19f, C.GREEN, true), ui.text(p.phone, 13f, C.MUTED), ui.text(p.address, 13f, C.MUTED), ui.text("الرصيد المستحق: ${money(p.balance)} $cur", 16f, C.TEXT, true))).apply { layoutParams = ui.lp(m = intArrayOf(0, 0, 0, 10)) }
         val all = repo!!.ledger(kind, p.id)
         fun signed(r: Ledger) = if (isCust) r.debit - r.credit else r.credit - r.debit
-        if (sKey != kind + p.id) { sKey = kind + p.id; sFrom = ""; sTo = "" }
-        val filtered = sFrom != "" || sTo != ""
         // the statement answers for the period on screen, and opens with what the party owed on the day before it
         val rows = all.filter { it.txn.date >= pFrom && it.txn.date <= pTo }
-            .filter { !filtered || ((sFrom == "" || it.txn.date >= sFrom) && (sTo == "" || it.txn.date <= sTo)) }
         var net = 0.0; var td = 0.0; var tc = 0.0
         rows.forEach { r ->
             td += r.debit; tc += r.credit
@@ -630,33 +646,27 @@ class MainActivity : Activity() {
         // it and runs from there: the last running balance is then the outstanding balance, to the piaster.
         val opening = p.balance - all.filter { it.txn.date >= pFrom }.sumOf { signed(it) }
         var run = opening
-        val body = ui.col(stmtHead(!filtered), ui.divider())
-        if (!filtered && Math.abs(opening) > 0.004) {
+        val body = ui.col(stmtHead(), ui.divider())
+        if (Math.abs(opening) > 0.004) {
             body.addView(stmtOpening(opening, if (rows.isEmpty()) "" else dayBefore(rows.first().txn.date)))
             body.addView(ui.divider())
         }
         rows.forEach { r ->
             run += if (isCust) r.debit - r.credit else r.credit - r.debit
-            body.addView(stmtRow(r, run, !filtered) { push { txnDetail(r.txn) } })
+            body.addView(stmtRow(r, run) { push { txnDetail(r.txn) } })
             body.addView(ui.divider())
         }
-        if (!filtered) body.addView(stmtTotal(td, tc, run))
-        val fbar = ui.card(ui.col(
-            ui.row(
-                ui.text("فلتر التاريخ", 13f, C.TEXT, true).apply { layoutParams = ui.lp(0, -2, 1f) },
-                if (filtered) ui.text("مسح", 12.5f, C.GREEN, true).apply { setOnClickListener { sFrom = ""; sTo = ""; show() } } else ui.text("", 1f, C.TEXT)
-            ),
-            if (filtered) ui.text("بيظهر ${rows.size} من ${all.count { it.txn.date >= pFrom && it.txn.date <= pTo }} حركة · الرصيد مش ظاهر وقت الفلتر", 11.5f, C.MUTED) else ui.text("", 1f, C.TEXT),
-            dateRow("من تاريخ", dateField(sFrom)) { d -> sFrom = d; if (sTo != "" && sTo < d) sTo = ""; show() },
-            dateRow("إلى تاريخ", dateField(sTo)) { d -> sTo = d; if (sFrom != "" && sFrom > d) sFrom = ""; show() }
-        ), 12).apply { layoutParams = ui.lp(m = intArrayOf(0, 0, 0, 8)) }
-        val l = ui.col(head, rangeBar(), fbar,
+        body.addView(stmtTotal(td, tc, run))
+        val l = ui.col(head, rangeBar(),
             ui.text("كشف الحساب", 15f, C.TEXT, true).apply { layoutParams = ui.lp(m = intArrayOf(0, 0, 0, 6)) },
             ui.card(body, 0))
         return page(p.name, pad(l))
     }
 
     private var typeFilter: String? = null
+    /** One name for the income statement across every screen and every file: قائمة الدخل. */
+    private fun reportName(t: String) = t.replace("الأرباح والخسائر", "قائمة الدخل")
+
     private fun typeAr(t: String) = mapOf("Invoice" to "فاتورة مبيعات", "Payment" to "سند قبض", "CreditMemo" to "إشعار دائن",
         "SalesReceipt" to "سند بيع نقدي", "RefundReceipt" to "إشعار استرداد", "Bill" to "فاتورة مشتريات", "BillPayment" to "سداد مورد",
         "VendorCredit" to "إشعار دائن مورد", "Check" to "شيك / مصروف", "CreditCardCharge" to "مصروف بطاقة", "CreditCardCredit" to "دائن بطاقة",
@@ -688,13 +698,26 @@ class MainActivity : Activity() {
         val rich = r.hasRichLines()
         val mv = if (gl.isEmpty()) r.moves("0000-01-01", asOf).associateBy { it.id } else emptyMap()
         val list = r.accounts(q)
-        l.addView(ui.text("${list.size} حساب · " + (if (gl.isNotEmpty()) "الأرصدة من كويك بوكس" else "الأرصدة محسوبة من حركات الملف") + " · اضغط على أي حساب لعرض دفتر الأستاذ (T)", 12f, C.MUTED), ui.lp(m = intArrayOf(0, 6, 0, 6)))
+        l.addView(ui.text("${list.size} حساب · " + (if (gl.isNotEmpty()) "الأرصدة من كويك بوكس" else "الأرصدة محسوبة من حركات الملف"), 12f, C.MUTED), ui.lp(m = intArrayOf(0, 6, 0, 6)))
         list.forEach { a ->
             val m = mv[a.id]
             val bal = gl[a.id]?.second ?: if (rich && m != null) (if (isDebitNature(a.type)) m.debit - m.credit else m.credit - m.debit) else a.balance
-            val sub = accountTypeAr(a.type) + if (a.isBank) " · نقدية/بنك" else ""
-            l.addView(rowItem("${a.number}  ${a.name}", sub, bal) { push { accountLedger(a) } })
+            l.addView(rowItem(accountTitle(a), accountSub(a), bal) { push { accountLedger(a) } })
         }
+    }
+
+    /** QuickBooks holds no account number for most of his accounts, and the exporter then carries the account's own
+     *  full name in that column. Printing both put the name on screen twice, so a number is only shown when it is a
+     *  number and not the name over again. */
+    private fun accountTitle(a: Account): String {
+        val n = a.number.trim()
+        return if (n.isEmpty() || n == a.name.trim()) a.name else "$n  ${a.name}"
+    }
+
+    /** The account type in his language, with the bank marker only when the type has not already said it. */
+    private fun accountSub(a: Account): String {
+        val t = accountTypeAr(a.type)
+        return if (a.isBank && t != "نقدية/بنك") "$t · نقدية/بنك" else t
     }
 
     private fun accountTypeAr(t: String) = mapOf(
@@ -702,7 +725,8 @@ class MainActivity : Activity() {
         "Income" to "إيرادات", "OtherIncome" to "إيرادات أخرى", "Expense" to "مصروفات", "OtherExpense" to "مصروفات أخرى",
         "CostOfGoodsSold" to "تكلفة المبيعات", "Equity" to "حقوق ملكية", "FixedAsset" to "أصول ثابتة",
         "OtherCurrentAsset" to "أصول متداولة أخرى", "OtherAsset" to "أصول أخرى", "CreditCard" to "بطاقات ائتمان",
-        "OtherCurrentLiability" to "خصوم متداولة أخرى", "LongTermLiability" to "خصوم طويلة الأجل"
+        "OtherCurrentLiability" to "خصوم متداولة أخرى", "LongTermLiability" to "خصوم طويلة الأجل",
+        "NonPosting" to "غير مرحّل"
     )[t] ?: t
 
     /** Accounts that grow on the debit side. Everything else (liabilities, equity, income) grows on the credit side. */
@@ -749,7 +773,7 @@ class MainActivity : Activity() {
         val sign = if (debitNat) 1.0 else -1.0
         val head = ui.card(ui.col(
             ui.text(a.name, 19f, C.GREEN, true),
-            ui.text("${a.number}  ·  ${accountTypeAr(a.type)}", 12f, C.MUTED),
+            ui.text(if (a.number.trim().isEmpty() || a.number.trim() == a.name.trim()) accountTypeAr(a.type) else "${a.number}  ·  ${accountTypeAr(a.type)}", 12f, C.MUTED),
             ui.text("الفترة: ${dmy(pFrom)} — ${dmy(pTo)}", 12f, C.MUTED).apply { layoutParams = ui.lp(m = intArrayOf(0, 6, 0, 0)) }
         )).apply { layoutParams = ui.lp(m = intArrayOf(0, 0, 0, 10)) }
         val e = tErr
@@ -904,6 +928,30 @@ class MainActivity : Activity() {
         return isoOf(py, pm, 1) to isoOf(py, pm, lastDayOf(py, pm))
     }
     private fun quarterStart(iso: String): String { val y = iso.substring(0, 4).toInt(); val m = iso.substring(5, 7).toInt(); return isoOf(y, (m - 1) / 3 * 3 + 1, 1) }
+    private fun quarterEnd(iso: String): String { val y = iso.substring(0, 4).toInt(); val m = iso.substring(5, 7).toInt(); val e = (m - 1) / 3 * 3 + 3; return isoOf(y, e, lastDayOf(y, e)) }
+    /** The name a picked period goes by on the screen, so a printed sheet says which month, quarter or year it is. */
+    private fun periodLabel(kind: String, from: String): String = when (kind) {
+        "M" -> "شهر ${from.substring(5, 7).toInt()}/${from.substring(0, 4)}"
+        "Q" -> "الربع ${(from.substring(5, 7).toInt() - 1) / 3 + 1} من ${from.substring(0, 4)}"
+        else -> "عام ${from.substring(0, 4)}"
+    }
+    private fun monthStartOf(iso: String) = iso.substring(0, 7) + "-01"
+    private fun monthEndOf(iso: String): String { val y = iso.substring(0, 4).toInt(); val m = iso.substring(5, 7).toInt(); return isoOf(y, m, lastDayOf(y, m)) }
+    /** A preset chip asks for the whole period the export stores a copy for: the whole month, the whole quarter, the
+     *  whole year. Ending it at today would ask for a range no copy carries, and the screen would say there is no data
+     *  while the copy sits in the file. */
+    private fun presetRange(label: String): Pair<String, String> {
+        val tm = todayIso(); val pm = prevMonth(tm)
+        return when (label) {
+            "هذا الشهر" -> monthStartOf(tm) to monthEndOf(tm)
+            "الشهر الماضي" -> pm
+            "هذا الربع" -> quarterStart(tm) to quarterEnd(tm)
+            "هذا العام" -> tm.substring(0, 4) + "-01-01" to tm.substring(0, 4) + "-12-31"
+            else -> pFrom to pTo
+        }
+    }
+    /** What every preset chip does, on every statement: the same call the chips make. */
+    internal fun applyPreset(label: String) { val (a, b) = presetRange(label); pLabel = label; pFrom = a; pTo = b; show() }
     private fun ensurePeriod() {
         if (pTo == "") { val t = todayIso(); pFrom = t.substring(0, 4) + "-01-01"; pTo = t; pLabel = "هذا العام" }
         if (asOf == "") asOf = todayIso()
@@ -986,6 +1034,29 @@ class MainActivity : Activity() {
             .setNegativeButton("إلغاء", null).show()
     }
 
+    /** Any quarter of any year, in two taps: the whole quarter becomes the period. */
+    private fun showQuarterPicker(title: String, onPick: (String, String) -> Unit) {
+        val ys = years()
+        val cur = todayIso()
+        val qNames = arrayOf("الربع الأول", "الربع الثاني", "الربع الثالث", "الربع الرابع")
+        val yS = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, ys.map { it.toString() })
+            setSelection(ys.indexOf(cur.substring(0, 4).toInt()).coerceAtLeast(0))
+        }
+        val qS = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, qNames.toList())
+            setSelection((cur.substring(5, 7).toInt() - 1) / 3)
+        }
+        fun labelled(t: String, v: View) = ui.col(ui.text(t, 12f, C.MUTED), v.apply { layoutParams = ui.lp(m = intArrayOf(0, 4, 0, 10)) })
+        val box = ui.col(labelled("السنة", yS), labelled("الربع", qS)).apply { setPadding(ui.dp(20), ui.dp(8), ui.dp(20), 0) }
+        AlertDialog.Builder(this).setTitle(title).setView(box)
+            .setPositiveButton("تم") { _, _ ->
+                val y = ys[yS.selectedItemPosition]; val q = qS.selectedItemPosition + 1
+                onPick(isoOf(y, (q - 1) * 3 + 1, 1), isoOf(y, q * 3, lastDayOf(y, q * 3)))
+            }
+            .setNegativeButton("إلغاء", null).show()
+    }
+
     /** One date row. Tapping the date itself opens the calendar and picking a day applies it at once; a long press
      *  puts the cursor in the field for anyone who would rather type. The calendar is the first thing a tap gives. */
     private fun dateRow(label: String, field: EditText, onPick: (String) -> Unit): View {
@@ -1024,20 +1095,43 @@ class MainActivity : Activity() {
             }
             e.setOnFocusChangeListener { _, has -> if (!has) applyTyped(false) }
         }
-        fun preset(label: String, from: String, to: String) = ui.chip(label, pLabel == label) { pLabel = label; pFrom = from; pTo = to; show() }.apply { layoutParams = ui.lp(m = intArrayOf(0, 0, 6, 0)) }
-        val tm = todayIso(); val pm = prevMonth(tm)
+        fun preset(label: String) = ui.chip(label, pLabel == label) { applyPreset(label) }.apply { layoutParams = ui.lp(m = intArrayOf(0, 0, 6, 0)) }
         val presets = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
-            addView(ui.row(preset("هذا الشهر", tm.substring(0, 7) + "-01", tm), preset("الشهر الماضي", pm.first, pm.second), preset("هذا الربع", quarterStart(tm), tm), preset("هذا العام", tm.substring(0, 4) + "-01-01", tm)))
+            addView(ui.row(preset("هذا الشهر"), preset("الشهر الماضي"), preset("هذا الربع"), preset("هذا العام")))
         }
-        val monthBtn = ui.button("اختار شهر", false) { showMonthPicker("اختار شهر", ::applyRange) }.apply { layoutParams = ui.lp(0, ui.dp(42), 1f, intArrayOf(4, 8, 4, 0)) }
-        val yearBtn = ui.button("اختار سنة", false) { showYearPicker("اختار سنة", ::applyRange) }.apply { layoutParams = ui.lp(0, ui.dp(42), 1f, intArrayOf(4, 8, 4, 0)) }
+        fun pick(kind: String): (String, String) -> Unit = { a, b -> pLabel = periodLabel(kind, a); pFrom = a; pTo = b; show() }
+        val monthBtn = ui.button("اختار شهر", false) { showMonthPicker("اختار شهر", pick("M")) }.apply { layoutParams = ui.lp(0, ui.dp(42), 1f, intArrayOf(4, 8, 4, 0)) }
+        val qBtn = ui.button("اختار ربع", false) { showQuarterPicker("اختار ربع", pick("Q")) }.apply { layoutParams = ui.lp(0, ui.dp(42), 1f, intArrayOf(4, 8, 4, 0)) }
+        val yearBtn = ui.button("اختار سنة", false) { showYearPicker("اختار سنة", pick("Y")) }.apply { layoutParams = ui.lp(0, ui.dp(42), 1f, intArrayOf(4, 8, 4, 0)) }
         return ui.card(ui.col(
             ui.text("الفترة: ${dmy(pFrom)} — ${dmy(pTo)}", 14f, C.TEXT, true),
-            ui.text("$pLabel · اضغط على التاريخ يفتح التقويم", 11.5f, C.MUTED).apply { layoutParams = ui.lp(m = intArrayOf(0, 2, 0, 8)) },
+            ui.text(pLabel, 11.5f, C.MUTED).apply { layoutParams = ui.lp(m = intArrayOf(0, 2, 0, 8)) },
             dateRow("من تاريخ", f) { d -> f.setText(d); applyRange(d, if (d > pTo) d else pTo) },
             dateRow("إلى تاريخ", t) { d -> t.setText(d); applyRange(if (d < pFrom) d else pFrom, d) }.apply { layoutParams = ui.lp(m = intArrayOf(0, 6, 0, 0)) },
-            ui.row(monthBtn, yearBtn),
+            ui.row(monthBtn, qBtn, yearBtn),
+            presets.apply { layoutParams = ui.lp(m = intArrayOf(0, 8, 0, 0)) }
+        ), 12).apply { layoutParams = ui.lp(m = intArrayOf(0, 0, 0, 10)) }
+    }
+
+    /** The balance sheet answers at one date, so its picker fills that date instead of a range: a month, a quarter or a
+     *  year, and the screen states the date it stands at. The figures behind it are the cumulative trial balance that
+     *  ends on that date, the only copy that carries everything earned up to it. */
+    private fun bsBar(): View {
+        ensurePeriod()
+        fun pick(kind: String): (String, String) -> Unit = { a, b -> pLabel = periodLabel(kind, a); pFrom = a; pTo = b; show() }
+        val monthBtn = ui.button("اختار شهر", false) { showMonthPicker("اختار شهر — الميزانية في آخر يوم فيه", pick("M")) }.apply { layoutParams = ui.lp(0, ui.dp(42), 1f, intArrayOf(4, 8, 4, 0)) }
+        val qBtn = ui.button("اختار ربع", false) { showQuarterPicker("اختار ربع — الميزانية في آخر يوم فيه", pick("Q")) }.apply { layoutParams = ui.lp(0, ui.dp(42), 1f, intArrayOf(4, 8, 4, 0)) }
+        val yearBtn = ui.button("اختار سنة", false) { showYearPicker("اختار سنة — الميزانية في آخر يوم فيها", pick("Y")) }.apply { layoutParams = ui.lp(0, ui.dp(42), 1f, intArrayOf(4, 8, 4, 0)) }
+        fun preset(label: String) = ui.chip(label, pLabel == label) { applyPreset(label) }.apply { layoutParams = ui.lp(m = intArrayOf(0, 0, 6, 0)) }
+        val presets = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(ui.row(preset("هذا الشهر"), preset("الشهر الماضي"), preset("هذا الربع"), preset("هذا العام")))
+        }
+        return ui.card(ui.col(
+            ui.text("الميزانية حتى ${dmy(pTo)}", 14f, C.TEXT, true),
+            ui.text(pLabel, 11.5f, C.MUTED).apply { layoutParams = ui.lp(m = intArrayOf(0, 2, 0, 8)) },
+            ui.row(monthBtn, qBtn, yearBtn),
             presets.apply { layoutParams = ui.lp(m = intArrayOf(0, 8, 0, 0)) }
         ), 12).apply { layoutParams = ui.lp(m = intArrayOf(0, 0, 0, 10)) }
     }
@@ -1165,19 +1259,23 @@ class MainActivity : Activity() {
 
     private fun pnlScreen(): View {
         ensurePeriod()
-        val r = repo!!
-        // Every figure on this screen is a sum of QuickBooks' own dated ledger lines inside the chosen range: what
-        // QuickBooks shows when the same range is run as a report. Nothing here is computed from the postings.
-        val mv = r.glMoves(pFrom, pTo)
-        fun nat(m: AccMove) = if (m.type == "Income" || m.type == "OtherIncome") m.credit - m.debit else m.debit - m.credit
-        // The figures QuickBooks itself posted, from the ledger the file carries, for the period the file covers. They
-        // are what his own reports say, so the income statement reports them rather than a recomputation of cost of
-        // sales out of the item record: the item's cost is today's average and would drift every sale made earlier.
-        // A period shorter than the file has no ledger figures of its own, so there the postings are the only source.
-        fun amt(m: AccMove) = nat(m)
-        val inc = mv.filter { it.type == "Income" || it.type == "OtherIncome" }.map { it to amt(it) }.filter { Math.abs(it.second) > 0.004 }.sortedByDescending { it.second }
-        val cogs = mv.filter { it.type == "CostOfGoodsSold" }.map { it to amt(it) }.filter { Math.abs(it.second) > 0.004 }
-        val exp = mv.filter { it.type == "Expense" || it.type == "OtherExpense" }.map { it to amt(it) }.filter { Math.abs(it.second) > 0.004 }.sortedByDescending { it.second }
+        // The statement is built from ميزان المراجعة and from nothing else. QuickBooks answers the trial balance as a
+        // snapshot at one date, so a period's figures are the snapshot at its end minus the snapshot the day before it
+        // starts: two figures QuickBooks wrote, one taken from the other, and nothing rebuilt out of postings. A period
+        // whose end or whose day before has no snapshot in the file has no figures, and the screen says so.
+        // A copy printed for exactly this period is used as it stands. When the file carries none (QuickBooks answers
+        // its trial balance as a snapshot, so the exporter withdraws period copies that cannot add up), the period is
+        // the difference between the two snapshots that bracket it.
+        val periodCopy = tbLines(tbKeyFor(pFrom, pTo))
+        val tbNow: List<TbLine>? = if (periodCopy != null) periodCopy else {
+            val e = tbLines(bsKeyFor(pTo)); val b = if (e == null) null else baselineLines(pFrom)
+            if (e == null || b == null) null else periodLines(e, b)
+        }
+        if (tbNow == null) return page("قائمة الدخل",
+            pad(ui.col(rangeBar(), ui.card(ui.text("لا توجد بيانات", 15f, C.MUTED), 12))))
+        val inc = tbNow.filter { it.type == "Income" || it.type == "OtherIncome" }.map { it.label to -it.amount }.filter { Math.abs(it.second) > 0.004 }.sortedByDescending { it.second }
+        val cogs = tbNow.filter { it.type == "CostOfGoodsSold" }.map { it.label to it.amount }.filter { Math.abs(it.second) > 0.004 }
+        val exp = tbNow.filter { it.type == "Expense" || it.type == "OtherExpense" }.map { it.label to it.amount }.filter { Math.abs(it.second) > 0.004 }.sortedByDescending { it.second }
         val ti = inc.sumOf { it.second }; val tc = cogs.sumOf { it.second }; val te = exp.sumOf { it.second }; val net = ti - tc - te
         fun line(name: String, v: Double, bold: Boolean = false, color: Int = C.TEXT) = ui.row(
             ui.text(name, if (bold) 14f else 13f, color, bold).apply { layoutParams = ui.lp(0, -2, 1f) },
@@ -1186,162 +1284,252 @@ class MainActivity : Activity() {
         fun head(t: String) = ui.text(t, 12f, C.MUTED, true).apply { setPadding(ui.dp(10), ui.dp(10), ui.dp(10), ui.dp(2)) }
         val tbl = ui.col()
         tbl.addView(ui.text("الفترة: ${dmy(pFrom)} — ${dmy(pTo)}", 12f, C.MUTED).apply { setPadding(ui.dp(10), ui.dp(10), ui.dp(10), 0) })
-        tbl.addView(head("الإيرادات")); inc.forEach { tbl.addView(line(it.first.name, it.second)) }; tbl.addView(line("إجمالي الإيرادات", ti, true))
+        tbl.addView(head("الإيرادات")); inc.forEach { tbl.addView(line(it.first, it.second)) }; tbl.addView(line("إجمالي الإيرادات", ti, true))
         if (cogs.isNotEmpty()) {
-            tbl.addView(head("تكلفة المبيعات")); cogs.forEach { tbl.addView(line(it.first.name, it.second)) }; tbl.addView(line("إجمالي تكلفة المبيعات", tc, true))
+            tbl.addView(head("تكلفة المبيعات")); cogs.forEach { tbl.addView(line(it.first, it.second)) }; tbl.addView(line("إجمالي تكلفة المبيعات", tc, true))
         }
         tbl.addView(ui.divider()); tbl.addView(line("مجمل الربح", ti - tc, true, C.GREEN))
-        tbl.addView(head("المصروفات")); exp.forEach { tbl.addView(line(it.first.name, it.second)) }; tbl.addView(line("إجمالي المصروفات", te, true))
+        tbl.addView(head("المصروفات")); exp.forEach { tbl.addView(line(it.first, it.second)) }; tbl.addView(line("إجمالي المصروفات", te, true))
         tbl.addView(ui.divider()); tbl.addView(line("صافي الربح", net, true, if (net < 0) C.RED else C.GREEN))
-        // رصيد أول المدة / حركة الفترة / رصيد آخر المدة: the cumulative profit carried into the period and out of it, so a
-        // month report adds up into the year report instead of starting from zero at the from-date.
-        val pnlTypes = setOf("Income", "OtherIncome", "CostOfGoodsSold", "Expense", "OtherExpense")
-        val opBal = r.glBalancesAsOf(prevDay(pFrom)) ?: emptyMap()
-        val opProfit = r.accounts("").filter { it.type in pnlTypes }.sumOf { a ->
-            val v = opBal[a.id] ?: 0.0
-            if (a.type == "Income" || a.type == "OtherIncome") v else -v
-        }
-        tbl.addView(ui.divider())
-        tbl.addView(line("رصيد أول المدة في ${dmy(prevDay(pFrom))}", opProfit, false, C.MUTED))
-        tbl.addView(line("حركة الفترة", net))
-        tbl.addView(line("رصيد آخر المدة حتى ${dmy(pTo)}", opProfit + net, true, C.GREEN))
         if (inc.isEmpty() && cogs.isEmpty() && exp.isEmpty()) tbl.addView(ui.text("لا توجد حركات في هذه الفترة", 13f, C.MUTED).apply { setPadding(ui.dp(10), ui.dp(12), ui.dp(10), ui.dp(12)) })
         val l = ui.col(rangeBar(), ui.card(tbl, 0))
-        // only what the ledger itself proves: a voucher type it carries that the export has no rows for. A company
-        // that does not use sales receipts never sees a word about them.
-        val missing = r.glMissingTypes()
-        if (missing.isNotEmpty()) l.addView(noteCard("حركات في دفتر الأستاذ ومش في الملف",
-            missing.joinToString("، ") { "${GlTypes.ar(it.first)} (${it.second} سطر)" } + " — الأرقام اللي فوق أقل من الحقيقة بقيمتها."))
-        val unres = r.unresolved(pFrom, pTo)
-        if (unres > 0) l.addView(noteCard("سطور من غير حساب", "$unres سطر في الفترة من غير حساب معروف، فالأرقام أقل من الحقيقة.", C.RED))
-        val pf = meta["period_from"]; val pt = meta["period_to"]
-        if (pf != null && pt != null) {
-            if (pFrom < pf) l.addView(noteCard("الفترة أطول من الملف", "الملف المصدّر يبدأ من ${dmy(pf)}، فما قبل هذا التاريخ غير موجود فيه.", C.RED))
-            val stored = r.reports().firstOrNull { it.key == "pnl" }
-            if (stored != null) {
-                val same = pFrom == pf && pTo == pt
-                val rows = try { r.reportRows("pnl") } catch (e: Throwable) { emptyList() }
-                val storedNet = rows.firstOrNull { it.firstOrNull()?.startsWith("صافي الربح") == true }?.lastOrNull()?.replace(",", "")?.toDoubleOrNull()
-                val cmp = ui.col(
-                    ui.text("تقرير كويك بوكس المحفوظ", 13f, C.TEXT, true),
-                    ui.text("فترة التقرير المحفوظ: ${dmy(pf)} — ${dmy(pt)}" + (if (same) " (نفس الفترة المختارة)" else " (فترة مختلفة عن المختارة)"), 11.5f, C.MUTED).apply { layoutParams = ui.lp(m = intArrayOf(0, 4, 0, 0)) }
-                )
-
-                cmp.addView(ui.button("افتح تقرير كويك بوكس المحفوظ", false) { push { report(stored) } }.apply { layoutParams = ui.lp(-1, ui.dp(44), m = intArrayOf(0, 8, 0, 0)) })
-                l.addView(ui.card(cmp, 12).apply { layoutParams = ui.lp(m = intArrayOf(0, 10, 0, 0)) })
-            }
-        }
-        storedAuthority("pnl", "الأرباح والخسائر — تقرير كويك بوكس المحفوظ")?.let { l.addView(it, 0) }
-        return page("الأرباح والخسائر", pad(l))
+        return page("قائمة الدخل", pad(l))
     }
 
+    // ميزان المراجعة as QuickBooks printed it. The screen used to build the columns itself out of the ledger moves,
+    // which is a figure of ours next to figures of QuickBooks'; the report in the file is the one he can check
+    // against QuickBooks, so this prints it and nothing else.
     private fun tbScreen(): View {
-        ensurePeriod()
         val r = repo!!
-        val mv = r.glMoves(pFrom, pTo)
-        val opBal = r.glBalancesAsOf(prevDay(pFrom)) ?: emptyMap()
-        val op = r.accounts("").associate { a ->
-            val v = opBal[a.id] ?: 0.0
-            a.id to (if (isDebitNature(a.type)) AccMove(a.id, a.name, a.type, v, 0.0) else AccMove(a.id, a.name, a.type, 0.0, v))
-        }
-        val rows = mv.map { m ->
-            val o = op[m.id]
-            val od = (o?.debit ?: 0.0) - (o?.credit ?: 0.0)
-            TbRow(m.name, m.type, od, m.debit, m.credit, od + m.debit - m.credit)
-        }.filter { Math.abs(it.open) > 0.004 || Math.abs(it.dr) > 0.004 || Math.abs(it.cr) > 0.004 }
-        val td = rows.sumOf { it.dr }; val tc = rows.sumOf { it.cr }; val tNet = td - tc
-        // A balance is shown in its account's own direction: a payable reads positive, not as a minus.
-        fun nat(v: Double, type: String) = if (isDebitNature(type)) v else -v
-        val wName = 132; val wNum = 74
-        fun tc2(t: String, w: Int, bold: Boolean = false, color: Int = C.TEXT, start: Boolean = false) = cell(t, w, 10.5f, color, bold, start)
-        val tbl = ui.col()
-        tbl.addView(ui.row(
-            tc2("الحساب", wName, true, Color.WHITE, true), tc2("رصيد أول المدة", wNum, true, Color.WHITE),
-            tc2("مدين", wNum, true, Color.WHITE), tc2("دائن", wNum, true, Color.WHITE), tc2("رصيد آخر المدة", wNum, true, Color.WHITE)
-        ).apply { setBackgroundColor(C.GREEN); setPadding(ui.dp(2), ui.dp(7), ui.dp(2), ui.dp(7)) })
-        rows.forEach { t ->
-            tbl.addView(ui.row(
-                tc2(t.name, wName, false, C.TEXT, true), tc2(money(nat(t.open, t.type)), wNum, false, if (nat(t.open, t.type) < 0) C.RED else C.MUTED),
-                tc2(if (Math.abs(t.dr) > 0.004) money(t.dr) else "", wNum),
-                tc2(if (Math.abs(t.cr) > 0.004) money(t.cr) else "", wNum),
-                tc2(money(nat(t.close, t.type)), wNum, true, if (nat(t.close, t.type) < 0) C.RED else C.TEXT)
-            ).apply { setPadding(ui.dp(2), ui.dp(6), ui.dp(2), ui.dp(6)) })
-            tbl.addView(ui.divider())
-        }
-        if (rows.isEmpty()) tbl.addView(ui.text("لا توجد أرصدة ولا حركات في الفترة المختارة", 12f, C.MUTED).apply { setPadding(ui.dp(8), ui.dp(10), ui.dp(8), ui.dp(10)) })
-        tbl.addView(ui.row(
-            tc2("الإجمالي", wName, true, C.TEXT, true), tc2("", wNum, true),
-            tc2(money(td), wNum, true), tc2(money(tc), wNum, true), tc2(money(tNet), wNum, true, if (Math.abs(tNet) <= 1.0) C.GREEN else C.RED)
-        ).apply { setPadding(ui.dp(2), ui.dp(8), ui.dp(2), ui.dp(8)); setBackgroundColor(C.GREEN_L) })
-        val l = ui.col(
-            rangeBar(),
-            ui.text("ميزان المراجعة", 16f, C.GREEN, true).apply { layoutParams = ui.lp(m = intArrayOf(0, 0, 0, 4)) },
-            ui.text("رصيد أول المدة في ${dmy(prevDay(pFrom))}  ·  حركة الفترة ${dmy(pFrom)} — ${dmy(pTo)}  ·  رصيد آخر المدة حتى ${dmy(pTo)}", 11f, C.MUTED).apply { layoutParams = ui.lp(m = intArrayOf(0, 0, 0, 2)) },
-            ui.text("الأرصدة بإشارة طبيعة الحساب: الموجب في اتجاه الحساب، والسالب معناه رصيد عكس طبيعته.", 10.5f, C.MUTED).apply { layoutParams = ui.lp(m = intArrayOf(0, 0, 0, 6)) }
-        )
-        val minW = resources.displayMetrics.widthPixels - ui.dp(28)
-        l.addView(HorizontalScrollView(this).apply { isFillViewport = true; addView(tbl, FrameLayout.LayoutParams(maxOf(minW, ui.dp(wName + wNum * 4 + 10)), -2)) }, ui.lp())
-        storedAuthority("tb", "ميزان المراجعة — تقرير كويك بوكس المحفوظ")?.let { l.addView(it, 0) }
-        return page("ميزان المراجعة", pad(l))
+        // A copy printed for exactly this period is shown as it stands; when the file carries none, the snapshot that
+        // ends on the period's last day is the one that answers it, dated in the title.
+        val periodKey = tbKeyFor(pFrom, pTo)
+        val key = periodKey ?: bsKeyFor(pTo)
+        if (key == null) return page("ميزان المراجعة", pad(ui.col(rangeBar(), ui.card(ui.text("لا توجد بيانات", 15f, C.MUTED), 12))))
+        val stored = try { r.reports().firstOrNull { it.key == key } } catch (e: Throwable) { null }
+        if (stored == null || stored.status != "ok") return page("ميزان المراجعة", pad(ui.col(rangeBar(), ui.card(ui.text("لا توجد بيانات", 15f, C.MUTED), 12))))
+        val rows = try { r.reportRows(key) } catch (e: Throwable) { return errPage("ميزان المراجعة", e) }
+        if (rKey != stored.key) { rKey = stored.key; rPage = 0 }
+        rRows = rows
+        val title = if (periodKey != null) "ميزان المراجعة" else "ميزان المراجعة حتى " + dmy(pTo)
+        return reportBody(stored.copy(title = title), rows, rangeBar())
     }
 
+    // الميزانية العمومية as QuickBooks printed it. The computed sheet this screen used to build always tied, because
+    // it folded a cumulative profit into equity, and that is exactly why it must not be the visible screen: it hid a
+    // real difference in his books. One short note names that difference when QuickBooks' own two sides do not match.
     private fun bsScreen(): View {
         ensurePeriod()
-        // With a ledger for this date the balance sheet reports QuickBooks' own balances, so imperfect postings in the
-        // file no longer make it wrong: the two refusals below only guard the path that recomputes from the postings.
-        val ptB0 = (meta["period_to"] ?: "").take(10)
-        val onLedger = ptB0 != "" && asOf == ptB0 && repo!!.hasGlBalances()
-        val badTx = repo!!.unbalanced()
-        if (!onLedger && badTx > 0) return page("الميزانية العمومية", pad(ui.col(
-            ui.text("الميزانية مش متاحة للملف ده", 18f, C.ORANGE, true),
-            ui.text("الملف فيه $badTx حركة مش متوازنة: مدينها مش قد دائنها، لأن الطرف المقابل بتاعها اتسجل بصفر. ميزانية من ملف زي ده مش ميزانية، ومش هنعرض رقم غلط. أعد تصدير الملف بنسخة 1.14.0 أو أحدث من برنامج التصدير وافتحه تاني.", 12.5f, C.TEXT).apply { layoutParams = ui.lp(m = intArrayOf(0, 8, 0, 0)) }
-        )))
-        if (!onLedger && !repo!!.hasCounterparts()) return page("الميزانية العمومية", pad(ui.col(
-            ui.text("الميزانية مش متاحة للملف ده", 18f, C.ORANGE, true),
-            ui.text("الملف ده متصدّر بنسخة قديمة من برنامج التصدير (قبل نسخة 21). النسخ القديمة مش بتصدّر الطرف المقابل لقيود العملاء والموردين، فالميزانية من غير الطرف المقابل مش ميزانية، ومش هنعرض رقم غلط. أعد تصدير الملف من نسخة 21 أو أحدث وافتحه تاني.", 12.5f, C.TEXT).apply { layoutParams = ui.lp(m = intArrayOf(0, 8, 0, 0)) }
-        )))
-        // QuickBooks' own balance per account at that date, every account in the chart, read from the ledger's dated
-        // lines. No figure on this screen is computed from the postings.
-        val bal = repo!!.glBalancesAsOf(asOf)
-        val mv = if (bal != null) repo!!.accounts("").map { a ->
-            val v = bal[a.id] ?: 0.0
-            if (isDebitNature(a.type)) AccMove(a.id, a.name, a.type, v, 0.0) else AccMove(a.id, a.name, a.type, 0.0, v)
-        } else repo!!.moves("0000-01-01", asOf)
-        fun fig(m: AccMove, debit: Boolean) = if (debit) m.debit - m.credit else m.credit - m.debit
-        fun sumOf(types: Set<String>, debit: Boolean) = mv.filter { it.type in types }.sumOf { fig(it, debit) }
-        val assetsT = setOf("Bank", "AccountsReceivable", "OtherCurrentAsset", "FixedAsset", "OtherAsset")
-        val liabT = setOf("AccountsPayable", "CreditCard", "OtherCurrentLiability", "LongTermLiability")
-        val eqT = setOf("Equity"); val incT = setOf("Income", "OtherIncome"); val expT = setOf("CostOfGoodsSold", "Expense", "OtherExpense")
-        val a = sumOf(assetsT, true); val li = sumOf(liabT, false); val e = sumOf(eqT, false)
-        val profit = mv.filter { it.type in incT }.sumOf { fig(it, false) } - mv.filter { it.type in expT }.sumOf { fig(it, true) }
-        fun line(name: String, v: Double, bold: Boolean = false, color: Int = C.TEXT) = ui.row(
-            ui.text(name, if (bold) 14f else 13f, color, bold).apply { layoutParams = ui.lp(0, -2, 1f) },
-            ui.text(money(v), if (bold) 14f else 13f, color, bold).apply { textDirection = View.TEXT_DIRECTION_LTR }
-        ).apply { setPadding(ui.dp(10), ui.dp(8), ui.dp(10), ui.dp(8)) }
-        fun head(t: String) = ui.text(t, 12f, C.MUTED, true).apply { setPadding(ui.dp(10), ui.dp(10), ui.dp(10), ui.dp(2)) }
-        val tbl = ui.col()
-        tbl.addView(ui.text("رصيد آخر المدة حتى ${dmy(asOf)} (نهاية اليوم)", 12f, C.MUTED).apply { setPadding(ui.dp(10), ui.dp(10), ui.dp(10), 0) })
-        tbl.addView(head("الأصول"))
-        mv.filter { it.type in assetsT && Math.abs(fig(it, true)) > 0.004 }.forEach { tbl.addView(line(it.name, fig(it, true))) }
-        tbl.addView(line("إجمالي الأصول", a, true, C.GREEN))
-        tbl.addView(head("الخصوم"))
-        mv.filter { it.type in liabT && Math.abs(fig(it, false)) > 0.004 }.forEach { tbl.addView(line(it.name, fig(it, false))) }
-        tbl.addView(line("إجمالي الخصوم", li, true))
-        tbl.addView(head("حقوق الملكية"))
-        mv.filter { it.type in eqT && Math.abs(fig(it, false)) > 0.004 }.forEach { tbl.addView(line(it.name, fig(it, false))) }
-        tbl.addView(line("صافي ربح حتى التاريخ", profit))
-        tbl.addView(line("إجمالي حقوق الملكية", e + profit, true))
-        tbl.addView(ui.divider())
-        tbl.addView(line("إجمالي الخصوم وحقوق الملكية", li + e + profit, true, C.GREEN))
-        val l = ui.col(asOfBar(), ui.card(tbl, 0))
-        val diff = a - (li + e + profit)
-        if (Math.abs(diff) > 1.0) {
-            val rec0 = repo!!.reconcile()
-            val big = rec0.openings.firstOrNull()
-            l.addView(noteCard("الميزانية غير متوازنة", "الأصول ${money(a)} مقابل الخصوم وحقوق الملكية ${money(li + e + profit)}، والفرق ${money(diff)}. الفرق جاي من الأرصدة الافتتاحية: إجماليها ${money(rec0.openingTotal)}" + (if (big != null) "، وأكبرها ${big.first} ${money(big.second)}." else ".") + " الأرصدة الافتتاحية لازم تتظبط في كويك بوكس عشان الميزانية تتوازن.", C.RED))
+        val all = try { repo!!.reports() } catch (e: Throwable) { emptyList() }
+        // an export from 1.39.10 on carries a cumulative copy per period end; a file from before it carries only its own
+        // trial balance, which runs from the fiscal year start and is a balance sheet at the file's period end
+        val hasCum = all.any { it.key == "tby" || it.key.startsWith("tby@") }
+        val lines = tbLines(bsKeyFor(pTo)) ?: if (!hasCum) tbLines(tbKeyFor(pFrom, pTo)) else null
+        if (lines == null) {
+            if (!hasCum && all.none { it.key == "tb" || it.key.startsWith("tb@") })
+                return storedNotice("الميزانية العمومية", "ميزان المراجعة مش في الملف",
+                    "الملف المصدَّر مفيهوش ميزان المراجعة، فالميزانية مش بتتحسب.")
+            if (rKey != "bs_none") { rKey = "bs_none"; rPage = 0 }
+            return page("الميزانية العمومية", pad(ui.col(bsBar(), ui.card(ui.text("لا توجد بيانات", 15f, C.MUTED), 12))))
         }
-        storedAuthority("bs", "الميزانية العمومية — تقرير كويك بوكس المحفوظ", true)?.let { l.addView(it) }
-        return page("الميزانية العمومية", pad(l))
+        if (rKey != "bs_tb") { rKey = "bs_tb"; rPage = 0 }
+        val built = bsRows(lines)
+        if (Math.abs(built.second) > 0.005) return page("الميزانية العمومية",
+            pad(ui.col(bsBar(), ui.card(ui.text("لا توجد بيانات", 15f, C.MUTED), 12))))
+        rRows = built.first
+        return reportBody(Report("bs_tb", "الميزانية العمومية", "ok", "", stmtCols(), emptyList()), built.first, bsBar())
+    }
+
+    /** The balance sheet, built from ميزان المراجعة: every account placed by its type, carrying the balance QuickBooks
+     *  printed for it there, and the two sides ending equal. An account whose type is unknown is not dropped: it goes
+     *  under أخرى on the side its balance falls, so the totals still carry it. */
+    private fun bsRows(lines: List<TbLine>): Pair<List<List<String>>, Double> {
+        fun sum(t: String) = lines.filter { it.type == t }.sumOf { it.amount }
+        val inv = lines.filter { it.type == "OtherCurrentAsset" && it.label.substringAfterLast(':').trim() == "المخزون" }.sumOf { it.amount }
+        val known = setOf("Bank", "AccountsReceivable", "OtherCurrentAsset", "FixedAsset", "OtherAsset", "AccountsPayable",
+            "OtherCurrentLiability", "LongTermLiability", "CreditCard", "Equity", "Income", "OtherIncome", "CostOfGoodsSold", "Expense", "OtherExpense")
+        val unknown = lines.filter { it.type !in known }
+        val otherAssets = unknown.filter { it.amount > 0 }.sumOf { it.amount }
+        val otherLiabs = -unknown.filter { it.amount < 0 }.sumOf { it.amount }
+        val cash = sum("Bank"); val ar = sum("AccountsReceivable")
+        val oca = sum("OtherCurrentAsset") - inv
+        val fixed = sum("FixedAsset") + sum("OtherAsset")
+        val current = cash + ar + inv + oca
+        val assets = current + fixed + otherAssets
+        val ap = -sum("AccountsPayable")
+        val ocl = -(sum("OtherCurrentLiability") + sum("LongTermLiability") + sum("CreditCard")) + otherLiabs
+        val liab = ap + ocl
+        val capital = -sum("Equity")
+        val net = pnlNet(lines)
+        val equity = capital + net
+        val rows = ArrayList<List<String>>()
+        fun head(t: String) { rows.add(listOf(t, "")) }
+        fun line(t: String, v: Double) { rows.add(listOf(t, r2(v))) }
+        head("الأصول")
+        line("النقدية والبنك", cash)
+        line("العملاء", ar)
+        line("المخزون", inv)
+        line("أصول متداولة أخرى", oca)
+        line("إجمالي الأصول المتداولة", current)
+        line("أصول ثابتة", fixed)
+        if (Math.abs(otherAssets) > 0.004) line("أخرى", otherAssets)
+        line("إجمالي الأصول", assets)
+        head("الخصوم وحقوق الملكية")
+        head("الخصوم")
+        line("الموردين", ap)
+        line("خصوم أخرى", ocl)
+        line("إجمالي الخصوم", liab)
+        head("حقوق الملكية")
+        line("رأس المال", capital)
+        line("صافي الربح", net)
+        line("إجمالي حقوق الملكية", equity)
+        line("إجمالي الخصوم وحقوق الملكية", liab + equity)
+        return rows to (assets - (liab + equity))
+    }
+
+    /** The snapshot the day before a period starts: the previous month end, which the export carries one of. Null when
+     *  there is none and the period does not begin the fiscal year, because then the period's figures cannot be stated. */
+    private fun baselineLines(from: String): List<TbLine>? =
+        if (isFiscalYearStart(from)) emptyList() else tbLines(bsKeyFor(prevDay(from)))
+
+    /** Whether a date is the first day of the company's fiscal year, read from the file's own first month. */
+    private fun isFiscalYearStart(iso: String): Boolean {
+        if (iso.length < 10 || iso.substring(8, 10) != "01") return false
+        val m = iso.substring(5, 7).toIntOrNull() ?: return false
+        return m == fiscalFirstMonth()
+    }
+    private fun fiscalFirstMonth(): Int {
+        val v = (meta["fiscal_year_first_month"] ?: "").trim()
+        if (v == "") return 1
+        v.toIntOrNull()?.let { if (it in 1..12) return it }
+        val names = listOf("january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december")
+        val i = names.indexOfFirst { v.lowercase().startsWith(it) }
+        return if (i >= 0) i + 1 else 1
+    }
+
+    /** One period's figures as the difference between two snapshots: every account the end snapshot carries, less what
+     *  it already carried the day before the period started, and an account only the earlier one carries taken away. */
+    private fun periodLines(end: List<TbLine>, base: List<TbLine>): List<TbLine> {
+        val b = base.associate { it.label to it.amount }
+        val seen = HashSet<String>()
+        val out = ArrayList<TbLine>()
+        for (l in end) { seen.add(l.label); out.add(TbLine(l.label, l.type, l.amount - (b[l.label] ?: 0.0))) }
+        for (l in base) if (l.label !in seen) out.add(TbLine(l.label, l.type, -l.amount))
+        return out
+    }
+
+    /** The income statement's figures, from the trial balance: revenue is what the income accounts carry, cost is what
+     *  the cost-of-sales accounts carry, expenses are the expense accounts, and the profit is what is left. */
+    private fun pnlParts(lines: List<TbLine>): Pair<Double, Double> {
+        val inc = -lines.filter { it.type == "Income" || it.type == "OtherIncome" }.sumOf { it.amount }
+        val cogs = lines.filter { it.type == "CostOfGoodsSold" }.sumOf { it.amount }
+        val exp = lines.filter { it.type == "Expense" || it.type == "OtherExpense" }.sumOf { it.amount }
+        return inc - cogs - exp to exp
+    }
+    private fun pnlNet(lines: List<TbLine>): Double = pnlParts(lines).first
+
+    /** The trial balance as figures: each row's label, the account type behind it, and the signed balance QuickBooks
+     *  printed there (debit minus credit). Null when the file carries no trial balance. */
+    /** The trial balance copy whose own from and to are the period he picked. Every period the export carries its own
+     *  copy; a period with no copy has no figures at all. */
+    private fun tbKeyFor(from: String, to: String): String? {
+        val r = repo ?: return null
+        val all = try { r.reports() } catch (e: Throwable) { return null }
+        fun note(k: Report, tag: String) = Regex("(?:^|;)\\s*" + tag + "=([0-9]{4}-[0-9]{2}-[0-9]{2})").find(k.note)?.groupValues?.get(1) ?: ""
+        val hit = all.filter { it.key == "tb" || it.key.startsWith("tb@") }
+            .firstOrNull { it.status == "ok" && note(it, "from") == from && note(it, "to") == to }?.key
+        if (hit != null) return hit
+        // a file exported before the per-period copies existed carries only the whole-range trial balance, and its note
+        // has no from and to: that one answers for the file's own period and for nothing else
+        if (from == (meta["period_from"] ?: "") && to == (meta["period_to"] ?: ""))
+            return all.firstOrNull { it.key == "tb" && it.status == "ok" }?.key
+        return null
+    }
+
+    /** The trial balance copy that runs from the fiscal year start to this date: the one a balance sheet at that date is
+     *  built from, because its profit line is everything earned up to the date. */
+    private fun bsKeyFor(to: String): String? {
+        val r = repo ?: return null
+        val all = try { r.reports() } catch (e: Throwable) { return null }
+        fun note(k: Report, tag: String) = Regex("(?:^|;)\\s*" + tag + "=([0-9]{4}-[0-9]{2}-[0-9]{2})").find(k.note)?.groupValues?.get(1) ?: ""
+        return all.filter { it.key == "tby" || it.key.startsWith("tby@") }
+            .firstOrNull { it.status == "ok" && note(it, "to") == to }?.key
+    }
+
+    private fun tbLines(key: String?): List<TbLine>? {
+        val r = repo ?: return null
+        if (key == null) return null
+        val rows = try { r.reportRows(key) } catch (e: Throwable) { return null }
+        if (rows.isEmpty()) return null
+        val types = try { r.accountTypes() } catch (e: Throwable) { emptyMap() }
+        val out = ArrayList<TbLine>()
+        for (row in rows) {
+            val label = row.firstOrNull { it.trim().isNotEmpty() }?.trim() ?: continue
+            if (label.equals("TOTAL", true) || label == "الإجمالي") continue
+            val d = row.getOrNull(1)?.trim()?.replace(",", "")?.toDoubleOrNull() ?: 0.0
+            val c = row.getOrNull(2)?.trim()?.replace(",", "")?.toDoubleOrNull() ?: 0.0
+            val t = types[label] ?: types[label.substringAfterLast(':').trim()] ?: ""
+            out.add(TbLine(label, t, d - c))
+        }
+        return out
+    }
+
+    private data class TbLine(val label: String, val type: String, val amount: Double)
+    private fun stmtCols() = listOf("البند", "المبلغ")
+    private fun r2(v: Double) = String.format(java.util.Locale.US, "%.2f", if (Math.abs(v) < 0.005) 0.0 else v)
+
+    /** A report the file should carry and does not: one sentence, and no number in its place. */
+    private fun storedNotice(screen: String, head: String, body: String): View {
+        screenTitle = screen
+        return page(screen, pad(ui.col(ui.card(ui.col(
+            ui.text(head, 16f, C.ORANGE, true),
+            ui.text(body, 13.5f, C.TEXT).apply { layoutParams = ui.lp(m = intArrayOf(0, 6, 0, 0)) }
+        )))))
+    }
+
+    /** Why QuickBooks' own balance sheet does not tie, read out of the file: the one account whose printed figure and
+     *  ledger balance differ by exactly the gap, and the voucher in that account for that amount. Nothing is recomputed
+     *  and nothing is advised; the entry is his to judge. Null when the two sides agree. */
+    private fun bsGapNote(rows: List<List<String>>, note: String): View? {
+        val r = repo ?: return null
+        fun labelOf(row: List<String>) = row.firstOrNull { it.trim().isNotEmpty() }?.trim() ?: ""
+        fun amountOf(row: List<String>) = row.mapNotNull { it.trim().replace(",", "").toDoubleOrNull() }.lastOrNull()
+        fun totalOf(vararg keys: String): Double? {
+            for (row in rows) { val l = labelOf(row).lowercase(); if (keys.any { l.contains(it) }) amountOf(row)?.let { return it } }
+            return null
+        }
+        val assets = totalOf("total assets", "إجمالي الأصول") ?: return null
+        val other = totalOf("total liabilities & equity", "total liabilities and equity", "إجمالي الخصوم وحقوق الملكية") ?: return null
+        val gap = assets - other
+        if (Math.abs(gap) < 0.005) return null
+        val asOf = Regex("asof=([0-9]{4}-[0-9]{2}-[0-9]{2})").find(note)?.groupValues?.get(1) ?: ""
+        val bal = if (asOf != "") r.glBalancesAsOf(asOf) else null
+        var line = ""
+        if (bal != null) {
+            for (a in r.accounts("")) {
+                val g = bal[a.id] ?: continue
+                val shown = rows.firstOrNull { labelOf(it).equals(a.name.trim(), ignoreCase = true) }?.let { amountOf(it) } ?: continue
+                val ledger = if (isDebitNature(a.type)) g else -g
+                if (Math.abs((shown - ledger) - gap) >= 0.005) continue
+                val voucher = try {
+                    val p = r.glVoucher(a.id, gap)
+                    if (p == null || (p.ref.isBlank() && p.party.isBlank())) ""
+                    else {
+                        val what = when (p.type) {
+                            "Invoice" -> "فاتورة"; "Bill" -> "فاتورة مورد"; "Check" -> "شيك"
+                            "General Journal", "JournalEntry" -> "قيد يومية"; "Bill Pmt -Check" -> "سداد مورد"
+                            else -> p.type
+                        }
+                        " الفرق جاي من " + listOf(what, p.ref, if (p.date.isNotBlank()) dmy(p.date) else "", p.party)
+                            .filter { it.isNotBlank() }.joinToString(" ") + "."
+                    }
+                } catch (e: Throwable) { "" }
+                line = "«${a.name}» في الميزانية ${money(shown)} ورصيده في دفتر الأستاذ ${money(ledger)}، والفرق ${money(Math.abs(gap))}." + voucher
+                break
+            }
+        }
+        if (line == "") line = "الطرفين مش متساويين بفرق ${money(Math.abs(gap))}، والفرق بين حساب في الميزانية ورصيده في دفتر الأستاذ."
+        return noteCard("الميزانية مش متوازنة في كويك بوكس نفسه", line, C.ORANGE)
     }
 
     /** The derived balances against QuickBooks' own, on screen: this is what lets him judge the recomputed reports. */
@@ -1382,7 +1570,9 @@ class MainActivity : Activity() {
             if (name.isEmpty() || kind.equals("Subtotal", true)) continue
             if (name.startsWith("Total") || name.startsWith("الإجمالي")) continue
             val q = num(row, iQty); val c = num(row, iCost); val v = num(row, iVal)
-            if (q == 0.0 && v == 0.0 && c == 0.0) continue
+            // an item with nothing on hand and nothing worth is not in the list at all: a zero balance is left out of
+            // the list, not merely out of the totals
+            if (Math.abs(q) < 0.005 && Math.abs(v) < 0.005) continue
             shown++; tq += q; tv += v
             body.addView(ui.row(
                 ui.text(name, 10f, C.TEXT).apply { layoutParams = ui.lp(0, -2, 1f) },
@@ -1423,7 +1613,7 @@ class MainActivity : Activity() {
         ensurePeriod()
         val pf = meta["period_from"] ?: ""; val pt = meta["period_to"] ?: ""
         // computed from the posting lines in the file, for whatever period he picks
-        l.addView(rowItem("الأرباح والخسائر", "بالفترة المختارة (من/إلى)", null) { push { pnlScreen() } })
+        l.addView(rowItem("قائمة الدخل", "بالفترة المختارة (من/إلى)", null) { push { pnlScreen() } })
         l.addView(rowItem("ميزان المراجعة", "بالفترة المختارة (من/إلى)", null) { push { tbScreen() } })
         l.addView(rowItem("الميزانية العمومية", "حتى تاريخ واحد", null) { push { bsScreen() } })
         l.addView(ui.text("لفترة التصدير ${dmy(pf)} إلى ${dmy(pt)}", 12f, C.MUTED, true).apply { layoutParams = ui.lp(m = intArrayOf(0, 16, 0, 6)) })
@@ -1435,11 +1625,15 @@ class MainActivity : Activity() {
         // Every report QuickBooks returned sits in this one list, in the order the file carries them. The cash
         // registers are among them under their own account names, exactly as QuickBooks printed them: nothing is
         // lifted above the others and nothing is assembled here.
-        val base = all.filter { !it.key.contains('@') && it.key !in setOf("pnl", "bs", "tb") }
-        // A month shows that month's copy of each report, and only that copy. A report with no copy for the month he
-        // picked is shown as missing: falling back to the whole period's copy put the year's figures under a month's
-        // heading, which is a wrong number on a screen and worse than a missing row.
-        val pairs = base.map { b -> b to (if (month == "") b else all.firstOrNull { it.key == b.key + "@" + month }) }
+        // دفتر الأستاذ العام is not offered: the app is a read-only viewer for his clients, and he does not want that
+        // screen. Its data stays in the file untouched, and each account's own ledger is still one tap from the chart of
+        // accounts.
+        val base = all.filter { !it.key.contains('@') && it.key !in setOf("pnl", "bs", "tb") && it.key != "gl" }
+        // A month shows that month's own copy of each report. When the file has no copy for that month the row falls
+        // back to the copy the file carries for its whole export period, and it says which period that copy was
+        // printed for: a figure never sits under a period other than its copy's own. Only a report the file does not
+        // carry at all is shown as missing.
+        val pairs = base.map { b -> b to (if (month == "") b else all.firstOrNull { it.key == b.key + "@" + month } ?: b) }
         if (pairs.isEmpty()) l.addView(ui.text("لا توجد تقارير محفوظة أخرى في هذا الملف.", 12f, C.MUTED))
         pairs.forEach { (b, rr) ->
             val r = rr
@@ -1447,15 +1641,15 @@ class MainActivity : Activity() {
                 if (r == null) rowItem(b.title, "مش في الملف لهذه الفترة", null) {}
                 else {
                     val mk = r.key.substringAfter('@', "")
-                    // the month's own real dates, taken from the period the exporter asked QuickBooks for
+                    // the dates this copy was printed for, taken from the period the exporter asked QuickBooks for
                     val nf = Regex("from=(\\d{4}-\\d{2}-\\d{2})").find(r.note)?.groupValues?.get(1) ?: ""
                     val nt = Regex("to=(\\d{4}-\\d{2}-\\d{2})").find(r.note)?.groupValues?.get(1) ?: ""
                     val sub = if (r.status != "ok") "غير متاح في هذا الملف"
-                              else if (mk == "") "فترة ${dmy(pf)} إلى ${dmy(pt)}"
-                              else "شهر $mk" + (if (nf != "" && nt != "") " · ${shortDate(nf)}–${shortDate(nt)}" else "")
-                    rowItem(r.title, sub, null) { push { report(r) } }
+                              else if (mk != "") "شهر $mk" + (if (nf != "" && nt != "") " · ${shortDate(nf)}–${shortDate(nt)}" else "")
+                              else "فترة " + (if (nf != "" && nt != "") "${dmy(nf)} إلى ${dmy(nt)}" else "${dmy(pf)} إلى ${dmy(pt)}")
+                    rowItem(reportName(r.title), sub, null) { push { report(r) } }
                 }
-            } catch (e: Throwable) { logCrash("سطر تقرير: ${b.key}", e); ui.text(b.title, 14f, C.MUTED) })
+            } catch (e: Throwable) { logCrash("سطر تقرير: ${b.key}", e); ui.text(reportName(b.title), 14f, C.MUTED) })
         }
         return page("التقارير", pad(l))
     }
@@ -1466,7 +1660,9 @@ class MainActivity : Activity() {
     private var rLoading = false
     private val rPageSize = 120
 
-    private fun report(r: Report): View {
+    private fun report(r0: Report): View {
+        // the income statement goes by the name he calls it, whichever name the file's own copy was written with
+        val r = if (r0.title.contains("الأرباح والخسائر")) r0.copy(title = reportName(r0.title)) else r0
         screenTitle = "التقرير: ${r.title}"
         if (rKey != r.key) { rKey = r.key; rPage = 0; rRows = null; rErr = null; rLoading = false; fFrom = ""; fTo = "" }
         return try {
@@ -1566,20 +1762,34 @@ class MainActivity : Activity() {
         return out
     }
 
-    /** Sets a party statement's date filter (used by the screenshot test). */
-    internal fun setStatementFilter(a: String, b: String) { sFrom = a; sTo = b; show() }
 
-    /** Sets the report's date filter (used by the screenshot test). */
-    internal fun setReportFilter(a: String, b: String) { fFrom = a; fTo = b; rPage = 0; show() }
+    /** Newest first inside each run of dated rows, the way he reads a register. Display order only: every row keeps
+     *  the figures QuickBooks printed on it, and a header or a total row keeps the place QuickBooks gave it. */
+    private fun newestFirst(all: List<List<String>>, dcol: Int): List<List<String>> {
+        if (dcol < 0) return all
+        val out = ArrayList<List<String>>(all.size)
+        var i = 0
+        while (i < all.size) {
+            if (parseQbDate(all[i].getOrElse(dcol) { "" }) == null) { out.add(all[i]); i++; continue }
+            val block = ArrayList<Pair<String, List<String>>>()
+            var j = i
+            while (j < all.size) {
+                val d = parseQbDate(all[j].getOrElse(dcol) { "" }) ?: break
+                block.add(d to all[j]); j++
+            }
+            block.sortedByDescending { it.first }.forEach { out.add(it.second) }
+            i = j
+        }
+        return out
+    }
 
-    private fun reportBody(r: Report, all: List<List<String>>): View {
+    private fun reportBody(r: Report, all: List<List<String>>, head: View? = null): View {
         val l = ui.col()
+        if (head != null) l.addView(head)
         val ncol = maxOf(r.cols.size, 1)
         fun norm(row: List<String>) = (0 until ncol).map { row.getOrElse(it) { "" } }
         fun fmt(row: List<String>) = row.map { it.toDoubleOrNull()?.let { v -> money(v) } ?: it }
-        val dcol = dateColIdx(r.cols)
-        val filtered = dcol >= 0 && (fFrom != "" || fTo != "")
-        val shown = if (filtered) filterRows(all, dcol) else all
+        val shown = newestFirst(all, dateColIdx(r.cols))
         val total = shown.size
         val pages = maxOf(1, (total + rPageSize - 1) / rPageSize)
         if (rPage >= pages) rPage = pages - 1
@@ -1620,40 +1830,7 @@ class MainActivity : Activity() {
             }.toTypedArray())
             row.setPadding(ui.dp(6), ui.dp(9), ui.dp(6), ui.dp(9)); row.setBackgroundColor(if (header) C.GREEN else if (total0) C.GREEN_L else Color.WHITE); return row
         }
-        if (dcol >= 0) {
-            l.addView(ui.card(ui.col(
-                ui.row(
-                    ui.text("فلتر التاريخ", 13f, C.TEXT, true).apply { layoutParams = ui.lp(0, -2, 1f) },
-                    if (filtered || fUndated > 0) ui.text("مسح", 12.5f, C.GREEN, true).apply { setOnClickListener { fFrom = ""; fTo = ""; rPage = 0; show() } } else ui.text("", 1f, C.TEXT)
-                ),
-                dateRow("من تاريخ", dateField(fFrom)) { d -> fFrom = d; if (fTo != "" && fTo < d) fTo = ""; rPage = 0; show() },
-                dateRow("إلى تاريخ", dateField(fTo)) { d -> fTo = d; if (fFrom != "" && fFrom > d) fFrom = ""; rPage = 0; show() }
-            ), 12).apply { layoutParams = ui.lp(m = intArrayOf(0, 0, 0, 8)) })
-            if (filtered) {
-                val span = dateSpan(all, dcol)
-                val spanTxt = if (span == null) "" else " · التقرير فيه سطور من ${dmy(span.first)} إلى ${dmy(span.second)}"
-                val head = "بيظهر $total من ${all.size} سطر · ${dmy(fFrom.ifBlank { span?.first ?: "" })} — ${dmy(fTo.ifBlank { span?.second ?: "" })}"
-                l.addView(ui.text(head, 12f, C.MUTED).apply { layoutParams = ui.lp(m = intArrayOf(0, 0, 0, 6)) })
-                // nothing dated falls inside the range: say so, and name the range the report does have
-                if (fDated == 0) l.addView(ui.text("مفيش سطور بتاريخ بين ${dmy(fFrom.ifBlank { span?.first ?: "" })} و${dmy(fTo.ifBlank { span?.second ?: "" })}$spanTxt", 12.5f, C.ORANGE, true).apply { layoutParams = ui.lp(m = intArrayOf(0, 0, 0, 6)) })
-            }
-            if (fUndated > 0) l.addView(ui.text("$fUndated سطر تاريخهم مش مقروء — ظاهرين زي ما هما", 11.5f, C.MUTED).apply { layoutParams = ui.lp(m = intArrayOf(0, 0, 0, 6)) })
-        } else {
-            val base = r.key.substringBefore('@')
-            l.addView(ui.card(ui.col(
-                ui.text("تقرير شهري", 13f, C.TEXT, true),
-                ui.text("التقرير ده مفيش فيه عمود تاريخ. اختار شهر يفتح تقرير كويك بوكس المحفوظ لنفس الشهر.", 11.5f, C.MUTED),
-                ui.button("اختار شهر", false) {
-                    showMonthPicker("تقرير شهر") { a, _ ->
-                        val ym = a.take(7)
-                        val rep2 = try { repo!!.reports().firstOrNull { it.key == base + "@" + ym } } catch (e: Throwable) { null }
-                        if (rep2 == null) Toast.makeText(this, "الشهر ده مش في الملف — اصدّره من البرنامج.", Toast.LENGTH_LONG).show()
-                        else push { report(rep2) }
-                    }
-                }
-            ), 12).apply { layoutParams = ui.lp(m = intArrayOf(0, 0, 0, 8)) })
-        }
-        if (total > rPageSize || !filtered) l.addView(ui.text(if (total > rPageSize) "${from + 1}–$to من $total سطر" else "$total سطر", 12f, C.MUTED).apply { layoutParams = ui.lp(m = intArrayOf(0, 0, 0, 6)) })
+        l.addView(ui.text(if (total > rPageSize) "${from + 1}–$to من $total سطر" else "$total سطر", 12f, C.MUTED).apply { layoutParams = ui.lp(m = intArrayOf(0, 0, 0, 6)) })
         val tbl = ui.col(); tbl.addView(tr(head, true, false))
         for (row in body) {
             val num = row.drop(1).all { it.isEmpty() }
