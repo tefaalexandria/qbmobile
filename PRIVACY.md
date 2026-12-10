@@ -1,6 +1,6 @@
 # Privacy Policy / سياسة الخصوصية - QB MOBILE
 
-Applies to version 1.31.0.
+Applies to version 1.37.0.
 
 ## English
 
