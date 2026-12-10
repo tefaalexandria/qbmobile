@@ -1,0 +1,23 @@
+# ويندوز: مخرجات البناء
+bin/
+obj/
+.vs/
+*.user
+*.suo
+
+# أندرويد: مخرجات البناء والإعدادات المحلية
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+
+# ملفات التصدير نفسها
+*.TEFA
+*.tefa
+*.qbmobile
+*.QBM
+*.bs.xml
+*.items-fields.txt
+*.requests.txt
+*.log.txt
