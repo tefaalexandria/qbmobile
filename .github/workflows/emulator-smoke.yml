@@ -46,7 +46,8 @@ jobs:
           os.makedirs(OUT, exist_ok=True)
           RESULTS = []
 
-          CONFIG = json.loads(os.environ["APP_CONFIG"])
+          with open(os.path.join("ci", "config.json"), encoding="utf-8") as _cf:
+              CONFIG = json.load(_cf)
           APP_NAME = CONFIG.get("name", "app")
           PKG = os.environ.get("APP_PKG") or CONFIG.get("pkg", "")
           FLOW = CONFIG.get("flow", [])
@@ -278,6 +279,21 @@ jobs:
            ]
           }
           CONFIGEOF
+          cat > ci/run.sh <<'RUNEOF'
+          set -x
+          adb shell getprop ro.build.version.release
+          adb shell pm list packages -3 | sort > /tmp/before.txt || true
+          adb install -r apk/*.apk
+          adb shell pm list packages -3 | sort > /tmp/after.txt || true
+          APP_PKG=$(comm -13 /tmp/before.txt /tmp/after.txt | sed 's/package://' | head -1)
+          export APP_PKG
+          echo "discovered package: $APP_PKG"
+          python3 ci/drive.py || true
+          adb logcat -d -v time > ci/out/logcat.txt || true
+          adb shell dumpsys activity exit-info "$APP_PKG" > ci/out/exit-info.txt 2>&1 || true
+          adb shell dumpsys package "$APP_PKG" | grep -E 'versionName|versionCode' > ci/out/version.txt 2>&1 || true
+          ls -l ci/out
+          RUNEOF
           python3 -m py_compile ci/drive.py
           cat ci/config.json
 
@@ -296,36 +312,4 @@ jobs:
           profile: pixel_5
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
-          script: |
-            set -x
-            adb shell getprop ro.build.version.release
-            adb shell pm list packages -3 | sort > /tmp/before.txt || true
-            adb install -r apk/*.apk
-            adb shell pm list packages -3 | sort > /tmp/after.txt || true
-            APP_PKG=$(comm -13 /tmp/before.txt /tmp/after.txt | sed 's/package://' | head -1)
-            export APP_PKG
-            echo "discovered package: $APP_PKG"
-            export APP_CONFIG="$(cat ci/config.json)"
-            python3 ci/drive.py || true
-            adb logcat -d -v time > ci/out/logcat.txt || true
-            adb shell dumpsys activity exit-info "$APP_PKG" > ci/out/exit-info.txt 2>&1 || true
-            adb shell dumpsys package "$APP_PKG" | grep -E 'versionName|versionCode' > ci/out/version.txt 2>&1 || true
-            ls -l ci/out
-
-      - name: Job summary
-        if: always()
-        run: |
-          if [ -f ci/out/summary.md ]; then cat ci/out/summary.md >> "$GITHUB_STEP_SUMMARY"; fi
-          if [ -f ci/out/steps.log ]; then
-            echo '```' >> "$GITHUB_STEP_SUMMARY"
-            cat ci/out/steps.log >> "$GITHUB_STEP_SUMMARY"
-            echo '```' >> "$GITHUB_STEP_SUMMARY"
-          fi
-
-      - name: Upload report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: emulator-report
-          path: ci/out
-          retention-days: 14
+          script: bash ci/run.sh
