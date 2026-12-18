@@ -30,7 +30,7 @@ jobs:
           gh release download --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir apk --clobber
           ls -l apk
 
-      - name: Write UI driver
+      - name: Write UI driver and runner
         run: |
           set -euo pipefail
           mkdir -p ci
@@ -295,6 +295,7 @@ jobs:
           ls -l ci/out
           RUNEOF
           python3 -m py_compile ci/drive.py
+          bash -n ci/run.sh
           cat ci/config.json
 
       - name: Enable KVM
@@ -313,3 +314,21 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
           script: bash ci/run.sh
+
+      - name: Job summary
+        if: always()
+        run: |
+          if [ -f ci/out/summary.md ]; then cat ci/out/summary.md >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ -f ci/out/steps.log ]; then
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            cat ci/out/steps.log >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-report
+          path: ci/out
+          retention-days: 14
