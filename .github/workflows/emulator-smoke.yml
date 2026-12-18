@@ -1,0 +1,331 @@
+name: Emulator smoke test (qbmobile)
+
+# اختبار مجاني على محاكي أندرويد عبر رنر جيت هاب العام (بدون أي خدمة مدفوعة).
+# بينزّل آخر APK من إصدارات الريبو، يثبته، يفتح التطبيق، يمشي خطوات محددة،
+# يصوّر الشاشات، ويجمع اللوجات. النتيجة artifact اسمه emulator-report.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/emulator-smoke.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download latest release APK
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p apk ci/out
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir apk --clobber
+          ls -l apk
+
+      - name: Write UI driver
+        run: |
+          set -euo pipefail
+          mkdir -p ci
+          cat > ci/drive.py <<'PYEOF'
+          import json
+          import os
+          import re
+          import subprocess
+          import time
+          import xml.etree.ElementTree as ET
+
+          OUT = os.path.join(os.getcwd(), "ci", "out")
+          os.makedirs(OUT, exist_ok=True)
+          RESULTS = []
+
+          CONFIG = json.loads(os.environ["APP_CONFIG"])
+          APP_NAME = CONFIG.get("name", "app")
+          PKG = os.environ.get("APP_PKG") or CONFIG.get("pkg", "")
+          FLOW = CONFIG.get("flow", [])
+
+          # never tap these while exploring: destructive or account changing
+          DANGER = ["\u062d\u0630\u0641", "\u0627\u0645\u0633\u062d", "\u0645\u0633\u062d", "\u0625\u0644\u063a\u0627\u0621", "\u0627\u0644\u063a\u0627\u0621", "\u062e\u0631\u0648\u062c", "\u062f\u0641\u0639", "\u0634\u0631\u0627\u0621", "\u0625\u0631\u0633\u0627\u0644",
+                    "\u062a\u062d\u062f\u064a\u062b", "\u062a\u062b\u0628\u064a\u062a", "\u0646\u0632\u0651\u0644", "\u0627\u0633\u062a\u064a\u0631\u0627\u062f", "\u062a\u0635\u062f\u064a\u0631", "\u0625\u0639\u0627\u062f\u0629 \u062a\u0639\u064a\u064a\u0646", "\u062a\u0641\u0631\u064a\u063a",
+                    "Delete", "Remove", "Logout", "Sign out", "Buy", "Pay"]
+          CHROME = ["\u0631\u062c\u0648\u0639", "\u2699", "\u2039 \u0631\u062c\u0648\u0639", "Skip to content"]
+          ALLOW = ["\u0627\u0644\u0633\u0645\u0627\u062d", "Allow", "\u0623\u062b\u0646\u0627\u0621 \u0627\u0633\u062a\u062e\u062f\u0627\u0645 \u0627\u0644\u062a\u0637\u0628\u064a\u0642", "While using the app"]
+
+
+          def log(msg):
+              print("[drive] " + msg, flush=True)
+              with open(os.path.join(OUT, "steps.log"), "a", encoding="utf-8") as f:
+                  f.write(msg + "\n")
+
+
+          def adb(*args, timeout=300):
+              return subprocess.run(["adb"] + list(args), capture_output=True, text=True, timeout=timeout)
+
+
+          def dump_xml():
+              for _ in range(6):
+                  adb("shell", "uiautomator", "dump", "/sdcard/ui.xml")
+                  r = subprocess.run(["adb", "exec-out", "cat", "/sdcard/ui.xml"], capture_output=True, text=True)
+                  if (r.stdout or "").strip().startswith("<?xml"):
+                      return r.stdout
+                  time.sleep(1.5)
+              return ""
+
+
+          def nodes():
+              xml = dump_xml()
+              out = []
+              try:
+                  root = ET.fromstring(xml)
+              except Exception:
+                  return out
+              for n in root.iter("node"):
+                  out.append({
+                      "text": (n.get("text") or "").strip(),
+                      "desc": (n.get("content-desc") or "").strip(),
+                      "cls": n.get("class") or "",
+                      "click": n.get("clickable") == "true",
+                      "bounds": n.get("bounds") or "",
+                  })
+              return out
+
+
+          def center(b):
+              m = re.findall(r"\d+", b or "")
+              if len(m) != 4:
+                  return None
+              x1, y1, x2, y2 = [int(v) for v in m]
+              return ((x1 + x2) // 2, (y1 + y2) // 2)
+
+
+          def tap_node(n):
+              c = center(n["bounds"])
+              if not c:
+                  return False
+              adb("shell", "input", "tap", str(c[0]), str(c[1]))
+              return True
+
+
+          def texts(ns):
+              return list(dict.fromkeys([n["text"] for n in ns if n["text"]]))
+
+
+          def shot(name):
+              with open(os.path.join(OUT, name + ".png"), "wb") as f:
+                  subprocess.run(["adb", "exec-out", "screencap", "-p"], stdout=f)
+              log("SHOT " + name)
+
+
+          def step(name, ok, note=""):
+              RESULTS.append((name, ok, note))
+              log(("PASS " if ok else "FAIL ") + name + (" :: " + note if note else ""))
+
+
+          def dump_texts(tag):
+              ns = nodes()
+              t = texts(ns)
+              log("TEXTS " + tag + ": " + " | ".join(t)[:1800])
+              return t
+
+
+          def tap_label(labels, name, exact=True):
+              ns = nodes()
+              for n in ns:
+                  t = (n["text"] + " " + n["desc"]).strip()
+                  for lb in labels:
+                      if (t == lb) if exact else (lb in t):
+                          if tap_node(n):
+                              log("TAP " + name + " -> " + (n["text"] or n["desc"]))
+                              return True
+              log("MISS " + name + " :: wanted " + repr(labels))
+              return False
+
+
+          def safe_row(ns, skip):
+              cands = []
+              for n in ns:
+                  t = n["text"]
+                  if not t or t in skip or t in CHROME:
+                      continue
+                  if any(d.lower() in t.lower() for d in DANGER):
+                      continue
+                  c = center(n["bounds"])
+                  if not c:
+                      continue
+                  cands.append((c[1], c[0], n))
+              cands.sort()
+              return cands[0][2] if cands else None
+
+
+          log("=== device ===")
+          for prop in ("ro.build.version.release", "ro.build.version.sdk", "ro.product.model"):
+              log(prop + " = " + adb("shell", "getprop", prop).stdout.strip())
+
+          log("package = " + (PKG or "(not discovered)"))
+
+          adb("shell", "logcat", "-c")
+          adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
+          adb("shell", "wm", "dismiss-keyguard")
+
+          # --- launch
+          adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1")
+          time.sleep(10)
+          shot("01_launch")
+          ns = nodes()
+          log("TEXTS launch: " + " | ".join(texts(ns))[:1500])
+          resumed = adb("shell", "dumpsys", "activity", "activities").stdout
+          m = re.search(r"mResumedActivity.*", resumed)
+          log("RESUMED " + (m.group(0).strip() if m else "?"))
+          step("app launched", (PKG in resumed) if PKG else True)
+
+          # --- configured flow
+          skip = set()
+          for i, op in enumerate(FLOW):
+              kind = op.get("op")
+              name = op.get("name") or ("%02d_%s" % (i, kind))
+              if kind == "wait":
+                  time.sleep(op.get("s", 2))
+              elif kind == "shot":
+                  shot(name)
+              elif kind == "texts":
+                  dump_texts(name)
+              elif kind == "back":
+                  for _ in range(op.get("n", 1)):
+                      adb("shell", "input", "keyevent", "KEYCODE_BACK")
+                      time.sleep(2)
+                  if op.get("shot", True):
+                      shot(name)
+              elif kind == "allow":
+                  if tap_label(ALLOW, name):
+                      time.sleep(2)
+              elif kind == "tap":
+                  tap_label(op.get("labels", []), name, op.get("exact", True))
+                  time.sleep(op.get("wait", 3))
+                  shot(name)
+                  dump_texts(name)
+              elif kind == "walk":
+                  for k in range(op.get("max", 2)):
+                      ns = nodes()
+                      row = safe_row(ns, skip)
+                      if row is None:
+                          log("walk: nothing safe left to tap")
+                          break
+                      skip.add(row["text"])
+                      tap_node(row)
+                      log("TAP row -> " + row["text"])
+                      time.sleep(3)
+                      shot("%s_%d" % (name, k))
+                      dump_texts("%s_%d" % (name, k))
+              elif kind == "type":
+                  ns = nodes()
+                  edits = [n for n in ns if "EditText" in n["cls"]]
+                  if edits:
+                      tap_node(edits[0])
+                      time.sleep(1)
+                      adb("shell", "input", "text", op.get("value", "1"))
+                      adb("shell", "input", "keyevent", "KEYCODE_BACK")
+                      time.sleep(1)
+                      shot(name)
+
+          shot("90_end")
+
+          # --- stability checks
+          pid = adb("shell", "pidof", PKG).stdout.strip() if PKG else ""
+          step("process still alive", bool(pid), "pid=" + pid)
+
+          logcat = adb("logcat", "-d", "-v", "time").stdout
+          with open(os.path.join(OUT, "logcat.txt"), "w", encoding="utf-8", errors="replace") as f:
+              f.write(logcat)
+          crashes = [l for l in logcat.splitlines() if "FATAL EXCEPTION" in l or (PKG and ("ANR in " + PKG) in l)]
+          step("no crash or ANR in logcat", not crashes, " ; ".join(crashes[:3]))
+
+          with open(os.path.join(OUT, "summary.md"), "w", encoding="utf-8") as f:
+              f.write("# Emulator smoke test - " + APP_NAME + "\n\n")
+              f.write("- package: " + PKG + "\n")
+              f.write("- result: " + ("ALL PASS" if all(r[1] for r in RESULTS) else "SOME STEPS FAILED") + "\n\n")
+              for nm, ok, note in RESULTS:
+                  f.write("- " + ("PASS" if ok else "FAIL") + " - " + nm + ((" - " + note) if note else "") + "\n")
+          log("done")
+          PYEOF
+          cat > ci/config.json <<'CONFIGEOF'
+          {
+           "name": "qbmobile",
+           "pkg": "com.ahmed.qbviewer",
+           "flow": [
+            {
+             "op": "shot",
+             "name": "01_home"
+            },
+            {
+             "op": "tap",
+             "labels": [
+              "\u0639\u0646 \u0627\u0644\u062a\u0637\u0628\u064a\u0642"
+             ],
+             "name": "02_about"
+            },
+            {
+             "op": "back",
+             "n": 1,
+             "name": "03_back"
+            }
+           ]
+          }
+          CONFIGEOF
+          python3 -m py_compile ci/drive.py
+          cat ci/config.json
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Boot emulator, install and drive the app
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          target: default
+          arch: x86_64
+          profile: pixel_5
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
+          script: |
+            set -x
+            adb shell getprop ro.build.version.release
+            adb shell pm list packages -3 | sort > /tmp/before.txt || true
+            adb install -r apk/*.apk
+            adb shell pm list packages -3 | sort > /tmp/after.txt || true
+            APP_PKG=$(comm -13 /tmp/before.txt /tmp/after.txt | sed 's/package://' | head -1)
+            export APP_PKG
+            echo "discovered package: $APP_PKG"
+            export APP_CONFIG="$(cat ci/config.json)"
+            python3 ci/drive.py || true
+            adb logcat -d -v time > ci/out/logcat.txt || true
+            adb shell dumpsys activity exit-info "$APP_PKG" > ci/out/exit-info.txt 2>&1 || true
+            adb shell dumpsys package "$APP_PKG" | grep -E 'versionName|versionCode' > ci/out/version.txt 2>&1 || true
+            ls -l ci/out
+
+      - name: Job summary
+        if: always()
+        run: |
+          if [ -f ci/out/summary.md ]; then cat ci/out/summary.md >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ -f ci/out/steps.log ]; then
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            cat ci/out/steps.log >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-report
+          path: ci/out
+          retention-days: 14
