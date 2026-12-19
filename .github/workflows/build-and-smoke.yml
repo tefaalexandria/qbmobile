@@ -53,7 +53,7 @@ jobs:
             sleep 4
             adb exec-out screencap -p > artifacts/02_about.png
             adb logcat -d > artifacts/logcat.txt
-            grep -c "FATAL EXCEPTION" artifacts/logcat.txt
+            grep -c "FATAL EXCEPTION" artifacts/logcat.txt || true
 
       - name: Upload artifacts
         if: always()
