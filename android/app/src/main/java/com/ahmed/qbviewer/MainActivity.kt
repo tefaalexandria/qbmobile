@@ -524,18 +524,18 @@ class MainActivity : Activity() {
                                 thread {
                                     val dir = cacheDir
                                     dir.listFiles()?.filter { it.name.endsWith(".apk") }?.forEach { it.delete() }
-                                    val f = Update.download(r.info.url, File(dir, "qbviewer-${r.info.version.ifBlank { "update" }}.apk")) { p ->
+                                    val f = Update.download(r.info.url, File(dir, "qbviewer-${r.info.version.ifBlank { "update" }}.apk"), r.info.sha256) { p ->
                                         runOnUiThread { status.text = "بنزّل التحديث… $p%" }
                                     }
                                     runOnUiThread {
                                         busy = false
                                         if (f != null) {
                                             status.setTextColor(C.QB_TEAL)
-                                            status.text = "التنزيل خلص (${r.info.version}). هيفتح مُثبّت أندرويد، اضغط «تثبيت»."
+                                            status.text = "التنزيل خلص (${r.info.version}) والملف مطابق للبصمة. هيفتح مُثبّت أندرويد، اضغط «تثبيت»."
                                             installApk(f)
                                         } else {
                                             status.setTextColor(C.ORANGE)
-                                            status.text = "مش قادر أنزّل التحديث دلوقتي. جرّب تاني بعدين."
+                                            status.text = "مش قادر أنزّل التحديث دلوقتي، أو الملف مش مطابق للبصمة. جرّب تاني بعدين."
                                         }
                                     }
                                 }
@@ -555,7 +555,8 @@ class MainActivity : Activity() {
 
         val upd = card(ui.col(
             ui.text("التحديث", 14f, C.QB_INK, true),
-            ui.text("التطبيق مش بيتصل بالإنترنت غير لما تضغط الزرار ده. باقي الشاشات بتشتغل بدون إنترنت خالص.", 11.5f, C.QB_MUTED).apply { layoutParams = ui.lp(m = intArrayOf(0, 5, 0, 10)) },
+            ui.text("التطبيق مش بيتصل بالإنترنت غير لما تضغط الزرار ده. باقي الشاشات بتشتغل بدون إنترنت خالص.", 11.5f, C.QB_MUTED).apply { layoutParams = ui.lp(m = intArrayOf(0, 5, 0, 4)) },
+            ui.text("التحديث بيتقرا من صفحة الريبو على جيت هاب، والملف بيتأكد بالبصمة قبل التثبيت.", 11.5f, C.QB_MUTED).apply { layoutParams = ui.lp(m = intArrayOf(0, 0, 0, 10)) },
             btn, status
         ), 14)
 

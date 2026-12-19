@@ -77,7 +77,7 @@ class AboutTest {
     }
 
     @Test fun offline_screen_reads_and_says_it_cannot_check() {
-        Update.URL_VERSION = "http://127.0.0.1:1/qbviewer-version.json"   // nothing listening: no network at all
+        Update.URL_RELEASE = "http://127.0.0.1:1/qbviewer-version.json"   // nothing listening: no network at all
         val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         a.openAbout(); settle()
         val t = texts(a)
@@ -108,10 +108,11 @@ class AboutTest {
         val me = org.robolectric.RuntimeEnvironment.getApplication().packageManager.getPackageInfo("com.ahmed.qbviewer", 0)
         val nextName = "9.9.9"; val nextCode = me.versionCode + 1
         val srv = Srv()
+        val digest = Update.sha256Hex(apk.readBytes())
         srv.route("/qbviewer-version.json", "application/json; charset=utf-8",
-            """{"version":"$nextName","versionCode":$nextCode,"url":"http://127.0.0.1:${srv.port}/qbviewer.apk"}""".toByteArray())
+            """{"tag_name":"v$nextName","assets":[{"name":"qbmobile-$nextName.apk","browser_download_url":"http://127.0.0.1:${srv.port}/qbviewer.apk","size":${apk.length()},"digest":"sha256:$digest"}]}""".toByteArray())
         srv.route("/qbviewer.apk", "application/vnd.android.package-archive", apk.readBytes())
-        Update.URL_VERSION = "http://127.0.0.1:${srv.port}/qbviewer-version.json"
+        Update.URL_RELEASE = "http://127.0.0.1:${srv.port}/qbviewer-version.json"
         val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         org.robolectric.Shadows.shadowOf(a.packageManager).setCanRequestPackageInstalls(true)
         a.openAbout(); settle()
@@ -131,25 +132,28 @@ class AboutTest {
         srv.stop()
     }
 
-    /** Google answers a plain APK request with an HTML page; its form carries what the real download needs. */
-    @Test fun the_interstitial_page_is_followed_and_an_html_body_is_never_taken_for_an_apk() {
-        val html = "<!DOCTYPE html><html><body><form id=\"download-form\" action=\"https://drive.usercontent.google.com/download\">" +
-            "<input type=\"hidden\" name=\"id\" value=\"ABC123\"><input type=\"hidden\" name=\"export\" value=\"download\">" +
-            "<input type=\"hidden\" name=\"confirm\" value=\"t\"><input type=\"hidden\" name=\"uuid\" value=\"u-1\"></form></body></html>"
-        val next = Update.confirmUrl("https://drive.google.com/uc?export=download&id=ABC123", html)
-        assertTrue("the form must be turned into a request: $next", next != null && next!!.startsWith("https://drive.usercontent.google.com/download?") &&
-            next.contains("confirm=t") && next.contains("id=ABC123") && next.contains("uuid=u-1"))
-        val page = File.createTempFile("page", ".bin").apply { writeBytes(html.toByteArray()) }
-        assertFalse("an HTML page must never be handed to the installer", Update.isZip(page))
-        page.delete()
+    /** A body that is not the published APK, or whose bytes do not match the published hash, never reaches the installer. */
+    @Test fun a_wrong_body_or_a_wrong_hash_is_never_handed_over() {
         val apk = File("build/outputs/apk/debug/app-debug.apk")
-        assertTrue("a real apk must be recognised as a zip", apk.isFile && Update.isZip(apk))
+        assertTrue("the test needs the built apk to serve", apk.isFile)
+        val srv = Srv()
+        srv.route("/qbviewer.apk", "application/vnd.android.package-archive", apk.readBytes())
+        srv.route("/page.html", "text/html", "<!DOCTYPE html><html><body>not an apk</body></html>".toByteArray())
+        val dir = File(System.getProperty("java.io.tmpdir"), "qbhash").apply { mkdirs() }
+        assertNull("an HTML body must never be taken for an APK",
+            Update.download("http://127.0.0.1:${srv.port}/page.html", File(dir, "page.apk")) { })
+        assertNull("a download whose hash does not match must be refused",
+            Update.download("http://127.0.0.1:${srv.port}/qbviewer.apk", File(dir, "bad.apk"), "0".repeat(64)) { })
+        val ok = Update.download("http://127.0.0.1:${srv.port}/qbviewer.apk", File(dir, "good.apk"), Update.sha256Hex(apk)) { }
+        assertNotNull("the matching hash must be accepted", ok)
+        assertEquals(apk.length(), ok!!.length())
+        srv.stop()
     }
 
     @Test fun same_or_older_version_says_you_are_current() {
         val srv = Srv()
-        srv.route("/qbviewer-version.json", "application/json; charset=utf-8", """{"version":"0.0.1","versionCode":1,"url":"http://127.0.0.1:1/x.apk"}""".toByteArray())
-        Update.URL_VERSION = "http://127.0.0.1:${srv.port}/qbviewer-version.json"
+        srv.route("/qbviewer-version.json", "application/json; charset=utf-8", """{"tag_name":"v0.0.1","assets":[{"name":"qbmobile-0.0.1.apk","browser_download_url":"http://127.0.0.1:1/x.apk","size":1}]}""".toByteArray())
+        Update.URL_RELEASE = "http://127.0.0.1:${srv.port}/qbviewer-version.json"
         val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         a.openAbout(); settle(); a.pressUpdate(); settle()
         assertTrue(texts(a).contains("انت على آخر إصدار"))
