@@ -45,19 +45,15 @@ jobs:
           script: |
             mkdir -p artifacts
             adb install -r android/app/build/outputs/apk/debug/app-debug.apk
-            adb shell pm clear com.ahmed.qbviewer || true
+            adb shell pm clear com.ahmed.qbviewer
             adb shell am start -n com.ahmed.qbviewer/.MainActivity
             sleep 8
             adb exec-out screencap -p > artifacts/01_welcome.png
-            python3 ci/tap_label.py "عن التطبيق" || true
+            python3 ci/tap_label.py "عن التطبيق"
             sleep 4
             adb exec-out screencap -p > artifacts/02_about.png
             adb logcat -d > artifacts/logcat.txt
-            if grep -q "FATAL EXCEPTION" artifacts/logcat.txt; then
-              echo "CRASH FOUND"
-              exit 1
-            fi
-            echo "NO CRASH"
+            grep -c "FATAL EXCEPTION" artifacts/logcat.txt
 
       - name: Upload artifacts
         if: always()
