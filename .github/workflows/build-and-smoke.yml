@@ -49,29 +49,11 @@ jobs:
             adb shell am start -n com.ahmed.qbviewer/.MainActivity
             sleep 8
             adb exec-out screencap -p > artifacts/01_welcome.png
-            adb shell uiautomator dump /sdcard/ui.xml
-            adb exec-out cat /sdcard/ui.xml > artifacts/ui.xml || true
-            python3 - <<'PY'
-            import re, subprocess, xml.etree.ElementTree as ET
-            xml = open("artifacts/ui.xml", encoding="utf-8").read()
-            try:
-                root = ET.fromstring(xml[xml.find("<"):])
-            except Exception:
-                raise SystemExit(0)
-            for n in root.iter("node"):
-                if (n.get("text") or "").strip() == "عن التطبيق":
-                    b = re.findall(r"\d+", n.get("bounds", ""))
-                    if len(b) == 4:
-                        x = (int(b[0]) + int(b[2])) // 2
-                        y = (int(b[1]) + int(b[3])) // 2
-                        subprocess.run(["adb", "shell", "input", "tap", str(x), str(y)])
-                        print("tapped عن التطبيق")
-                    break
-            PY
+            python3 ci/tap_label.py "عن التطبيق" || true
             sleep 4
             adb exec-out screencap -p > artifacts/02_about.png
             adb logcat -d > artifacts/logcat.txt
-            if adb logcat -d | grep -q "FATAL EXCEPTION"; then
+            if grep -q "FATAL EXCEPTION" artifacts/logcat.txt; then
               echo "CRASH FOUND"
               exit 1
             fi
