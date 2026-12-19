@@ -65,8 +65,13 @@ jobs:
             python3 ci/tap_label.py "عن التطبيق"
             sleep 4
             adb exec-out screencap -p > artifacts/02_about.png
+            adb shell input swipe 160 500 160 120 300
+            sleep 2
+            adb shell input swipe 160 500 160 120 300
+            sleep 2
+            python3 ci/tap_label.py "ابحث عن تحديث" || sleep 4
             python3 ci/tap_label.py "ابحث عن تحديث"
-            sleep 12
+            sleep 14
             adb exec-out screencap -p > artifacts/03_update.png
             adb shell uiautomator dump /sdcard/ui2.xml
             adb exec-out cat /sdcard/ui2.xml > artifacts/ui2.xml
