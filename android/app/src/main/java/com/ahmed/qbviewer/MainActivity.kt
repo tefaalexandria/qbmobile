@@ -3,9 +3,11 @@ package com.ahmed.qbviewer
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.os.Process
 import android.text.InputType
 import android.view.*
 import android.widget.*
@@ -111,7 +113,22 @@ class MainActivity : Activity() {
         val bytes = try { readUri(u) } catch (e: Throwable) { Toast.makeText(this, "تعذّر قراءة الملف", Toast.LENGTH_LONG).show(); return }
         startOpen(bytes, displayName(u), u.toString())
     }
-    private fun readUri(u: Uri) = contentResolver.openInputStream(u)!!.use { it.readBytes() }
+    /**
+     * Reads the picked file.
+     *
+     * Only a content:// URI is accepted: a file:// URI would let a caller point
+     * the app at any path on the device. The URI must also be one this app was
+     * actually granted read access to — either by the picker (a persisted
+     * grant) or by the app that shared the file with us — so a value planted in
+     * the settings cannot be used to read someone else's data.
+     */
+    private fun readUri(u: Uri): ByteArray {
+        if (u.scheme != "content") throw SecurityException("unsupported uri scheme")
+        val granted = contentResolver.persistedUriPermissions.any { it.uri == u && it.isReadPermission } ||
+            checkUriPermission(u, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED
+        if (!granted) throw SecurityException("no read permission for this uri")
+        return contentResolver.openInputStream(u)!!.use { it.readBytes() }
+    }
     private fun displayName(u: Uri): String = try {
         contentResolver.query(u, null, null, null, null)?.use { c ->
             val i = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
