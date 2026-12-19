@@ -4,6 +4,9 @@ name: build-and-smoke
 # walks into the About screen, and saves screenshots plus the log. Used to check
 # a change before it becomes a release; the release APK is built and signed
 # separately on a machine that holds the signing key.
+permissions:
+  contents: read
+
 on:
   workflow_dispatch:
   push:

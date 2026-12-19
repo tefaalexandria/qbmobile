@@ -117,18 +117,37 @@ class MainActivity : Activity() {
      * Reads the picked file.
      *
      * Only a content:// URI is accepted: a file:// URI would let a caller point
-     * the app at any path on the device. The URI must also be one this app was
-     * actually granted read access to — either by the picker (a persisted
-     * grant) or by the app that shared the file with us — so a value planted in
-     * the settings cannot be used to read someone else's data.
+     * the app at any path on the device. The path is normalized and refused if
+     * it resolves inside /data, so a URI cannot be used to pull another app's
+     * private files. The URI must also be one this app was actually granted
+     * read access to — either by the picker (a persisted grant) or by the app
+     * that shared the file with us — so a value planted in the settings cannot
+     * be used to read someone else's data.
      */
     private fun readUri(u: Uri): ByteArray {
         if (u.scheme != "content") throw SecurityException("unsupported uri scheme")
+        if (u.authority.isNullOrBlank()) throw SecurityException("uri has no authority")
+        val safePath = normalizePath(u.path ?: throw SecurityException("uri has no path"))
+        if (safePath == "/data" || safePath.startsWith("/data/")) throw SecurityException("private path")
         val granted = contentResolver.persistedUriPermissions.any { it.uri == u && it.isReadPermission } ||
             checkUriPermission(u, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED
         if (!granted) throw SecurityException("no read permission for this uri")
         return contentResolver.openInputStream(u)!!.use { it.readBytes() }
     }
+
+    /** Collapses "." and ".." segments so a path cannot sneak into /data. */
+    private fun normalizePath(path: String): String {
+        val out = ArrayList<String>()
+        for (seg in path.split('/')) {
+            when (seg) {
+                "", "." -> { }
+                ".." -> if (out.isEmpty()) throw SecurityException("path escapes its root") else out.removeAt(out.size - 1)
+                else -> out.add(seg)
+            }
+        }
+        return "/" + out.joinToString("/")
+    }
+
     private fun displayName(u: Uri): String = try {
         contentResolver.query(u, null, null, null, null)?.use { c ->
             val i = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
@@ -153,7 +172,7 @@ class MainActivity : Activity() {
         val u = try { Uri.parse(saved) } catch (e: Throwable) { null } ?: return
         val pd = android.app.ProgressDialog.show(this, null, "جاري فتح آخر ملف…", true, false)
         thread {
-            val b = try { contentResolver.openInputStream(u)?.use { it.readBytes() } } catch (e: Throwable) { null }
+            val b = try { readUri(u) } catch (e: Throwable) { null }
             runOnUiThread {
                 pd.dismiss()
                 if (b == null) {
