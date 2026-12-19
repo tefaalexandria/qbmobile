@@ -106,7 +106,7 @@ class AboutTest {
         assertTrue("the test needs the built apk to serve", apk.isFile)
         // the served build must be newer than whatever this build is, or the app is right to say it is current
         val me = org.robolectric.RuntimeEnvironment.getApplication().packageManager.getPackageInfo("com.ahmed.qbviewer", 0)
-        val nextName = "9.9.9"; val nextCode = me.versionCode + 1
+        val nextName = "9.9.9"
         val srv = Srv()
         val digest = Update.sha256Hex(apk.readBytes())
         srv.route("/qbviewer-version.json", "application/json; charset=utf-8",

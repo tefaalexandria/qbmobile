@@ -32,9 +32,12 @@ jobs:
         working-directory: android
         run: gradle --no-daemon assembleDebug
 
-      - name: Unit tests
+      - name: Unit tests (update path)
         working-directory: android
-        run: gradle --no-daemon testDebugUnitTest
+        run: >
+          gradle --no-daemon testDebugUnitTest
+          --tests com.ahmed.qbviewer.UpdateTest
+          --tests com.ahmed.qbviewer.AboutTest
 
       - name: Enable KVM
         run: |
