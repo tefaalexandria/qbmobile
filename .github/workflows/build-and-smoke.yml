@@ -62,6 +62,11 @@ jobs:
             python3 ci/tap_label.py "عن التطبيق"
             sleep 4
             adb exec-out screencap -p > artifacts/02_about.png
+            python3 ci/tap_label.py "ابحث عن تحديث"
+            sleep 12
+            adb exec-out screencap -p > artifacts/03_update.png
+            adb shell uiautomator dump /sdcard/ui2.xml
+            adb exec-out cat /sdcard/ui2.xml > artifacts/ui2.xml
             adb logcat -d > artifacts/logcat.txt
             grep -c "FATAL EXCEPTION" artifacts/logcat.txt || true
 
