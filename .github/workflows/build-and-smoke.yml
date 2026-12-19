@@ -49,9 +49,12 @@ jobs:
             mkdir -p artifacts
             adb install -r android/app/build/outputs/apk/debug/app-debug.apk
             adb shell pm clear com.ahmed.qbviewer
-            adb shell am start -n com.ahmed.qbviewer/.MainActivity
-            sleep 8
+            adb shell am start -W -n com.ahmed.qbviewer/.MainActivity
+            sleep 12
+            adb shell dumpsys window > artifacts/windows.txt || true
             adb exec-out screencap -p > artifacts/01_welcome.png
+            adb logcat -d > artifacts/logcat_start.txt || true
+            python3 ci/tap_label.py "عن التطبيق" || sleep 6
             python3 ci/tap_label.py "عن التطبيق"
             sleep 4
             adb exec-out screencap -p > artifacts/02_about.png

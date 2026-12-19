@@ -127,25 +127,13 @@ class MainActivity : Activity() {
     private fun readUri(u: Uri): ByteArray {
         if (u.scheme != "content") throw SecurityException("unsupported uri scheme")
         if (u.authority.isNullOrBlank()) throw SecurityException("uri has no authority")
-        val safePath = normalizePath(u.path ?: throw SecurityException("uri has no path"))
+        val rawPath = u.path ?: throw SecurityException("uri has no path")
+        val safePath = try { File(rawPath).canonicalPath } catch (e: Throwable) { throw SecurityException("unreadable path") }
         if (safePath == "/data" || safePath.startsWith("/data/")) throw SecurityException("private path")
         val granted = contentResolver.persistedUriPermissions.any { it.uri == u && it.isReadPermission } ||
             checkUriPermission(u, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED
         if (!granted) throw SecurityException("no read permission for this uri")
         return contentResolver.openInputStream(u)!!.use { it.readBytes() }
-    }
-
-    /** Collapses "." and ".." segments so a path cannot sneak into /data. */
-    private fun normalizePath(path: String): String {
-        val out = ArrayList<String>()
-        for (seg in path.split('/')) {
-            when (seg) {
-                "", "." -> { }
-                ".." -> if (out.isEmpty()) throw SecurityException("path escapes its root") else out.removeAt(out.size - 1)
-                else -> out.add(seg)
-            }
-        }
-        return "/" + out.joinToString("/")
     }
 
     private fun displayName(u: Uri): String = try {
