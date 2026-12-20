@@ -138,13 +138,18 @@ jobs:
 
           def tap_label(labels, name, exact=True):
               ns = nodes()
-              for n in ns:
-                  t = (n["text"] + " " + n["desc"]).strip()
-                  for lb in labels:
-                      if (t == lb) if exact else (lb in t):
-                          if tap_node(n):
-                              log("TAP " + name + " -> " + (n["text"] or n["desc"]))
-                              return True
+              # a label also appears inside longer lines of text (a sentence that mentions the button);
+              # the real button is the clickable one, so clickable matches win.
+              for want_click in (True, False):
+                  for n in ns:
+                      if want_click and not n["click"]:
+                          continue
+                      t = (n["text"] + " " + n["desc"]).strip()
+                      for lb in labels:
+                          if (t == lb) if exact else (lb in t):
+                              if tap_node(n):
+                                  log("TAP " + name + " -> " + (n["text"] or n["desc"]))
+                                  return True
               log("MISS " + name + " :: wanted " + repr(labels))
               return False
 
