@@ -98,7 +98,8 @@ class MainActivity : Activity() {
             ui.button(w.disagree, false) { finish() }.apply { layoutParams = ui.lp(h = ui.dp(48)) },
             ui.text(w.disagreeNote, 12f, C.MUTED).apply { layoutParams = ui.lp(m = intArrayOf(0, 10, 0, 0)); setLineSpacing(0f, 1.2f) }
         )
-        return langPage(w.title, pad(body))
+        // room for Android's own navigation bar, so the last line is never cut off
+        return langPage(w.title, pad(body).apply { setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(56)) })
     }
 
     /** The full policy in the language the reader picked, reachable from the consent screen and from About. */
