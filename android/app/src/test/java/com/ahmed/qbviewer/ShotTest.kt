@@ -15,6 +15,14 @@ import java.io.File
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w411dp-h1100dp-xhdpi")
 class ShotTest {
+
+    /** These screens are reached after the first launch has been answered; the gate itself is ConsentTest's job. */
+    @org.junit.Before fun consented() {
+        org.robolectric.RuntimeEnvironment.getApplication()
+            .getSharedPreferences("consent", android.content.Context.MODE_PRIVATE)
+            .edit().putBoolean("accepted", true).commit()
+    }
+
     private fun settle() { Thread.sleep(400); org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); Thread.sleep(100); org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle() }
     private fun shot(a: android.app.Activity, name: String) {
         val v = a.window.decorView; v.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(2200, View.MeasureSpec.EXACTLY)); v.layout(0, 0, 1080, 2200)

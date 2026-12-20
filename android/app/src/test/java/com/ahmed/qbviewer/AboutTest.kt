@@ -17,6 +17,14 @@ import java.net.ServerSocket
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w411dp-h1100dp-xhdpi")
 class AboutTest {
+
+    /** These screens are reached after the first launch has been answered; the gate itself is ConsentTest's job. */
+    @org.junit.Before fun consented() {
+        org.robolectric.RuntimeEnvironment.getApplication()
+            .getSharedPreferences("consent", android.content.Context.MODE_PRIVATE)
+            .edit().putBoolean("accepted", true).commit()
+    }
+
     /** A stand-in for the published files on the loopback, the same shape the real ones will have. */
     private class Srv {
         val ss = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))

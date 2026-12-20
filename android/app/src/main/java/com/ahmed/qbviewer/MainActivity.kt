@@ -27,17 +27,28 @@ class MainActivity : Activity() {
     private var pendingBytes: ByteArray? = null
     private var cur = "ج.م"
 
+    private var consentLang = Consent.AR
+
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        ui = Ui(this); File(cacheDir, "open.db").delete()
+        ui = Ui(this)
+        root = FrameLayout(this).apply { layoutDirection = View.LAYOUT_DIRECTION_RTL; setBackgroundColor(C.BG) }
+        setContentView(root)
+        window.statusBarColor = C.GREEN
+        // Nothing of his is touched before the first launch is answered: no settings, no last file, no picked
+        // file, no network, no crash log. The consent screen is the only thing that runs.
+        if (!Consent.accepted(this)) { push { consent() }; return }
+        startApp()
+    }
+
+    /** Everything that reads or keeps anything starts here, and only after Agree. */
+    private fun startApp() {
+        File(cacheDir, "open.db").delete()
         val prevHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
             logCrash("غير معالج", e)
             if (prevHandler != null) prevHandler.uncaughtException(t, e) else android.os.Process.killProcess(android.os.Process.myPid())
         }
-        root = FrameLayout(this).apply { layoutDirection = View.LAYOUT_DIRECTION_RTL; setBackgroundColor(C.BG) }
-        setContentView(root)
-        window.statusBarColor = C.GREEN
         val uri = intent?.data ?: (intent?.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
         partySort = prefs.getString("party_sort", "balance") ?: "balance"
         push { welcome() }
@@ -45,6 +56,64 @@ class MainActivity : Activity() {
             val b = try { readUri(uri) } catch (e: Throwable) { null }
             runOnUiThread { if (b != null) startOpen(b, displayName(uri), null) else Toast.makeText(this, "تعذّر قراءة الملف", Toast.LENGTH_LONG).show() }
         } else reopenLast()
+    }
+
+    // ---------- first launch: consent, then the policy ----------
+    private fun langChips(current: Int, pick: (Int) -> Unit): View = HorizontalScrollView(this).apply {
+        isHorizontalScrollBarEnabled = false
+        addView(ui.row(*arrayOf(Consent.AR, Consent.ZH, Consent.EN).map { l ->
+            ui.chip(Consent.languageName(l), l == current) { pick(l) }.apply { layoutParams = ui.lp(m = intArrayOf(0, 0, 8, 0)) }
+        }.toTypedArray()))
+    }
+
+    /** Chinese and English read left to right; the Arabic page keeps the app's own right-to-left layout. */
+    private fun langPage(title: String, body: View): View {
+        val p = page(title, body)
+        if (consentLang != Consent.AR) p.layoutDirection = View.LAYOUT_DIRECTION_LTR
+        return p
+    }
+
+    private fun consent(): View {
+        val w = Consent.words(consentLang)
+        val body = ui.col(
+            ImageView(this).apply {
+                setImageResource(R.drawable.logo); adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_CENTER
+                contentDescription = null; layoutParams = ui.lp(ui.dp(150), -2).apply { gravity = Gravity.CENTER_HORIZONTAL }
+            },
+            langChips(consentLang) { consentLang = it; show() }.apply { layoutParams = ui.lp(m = intArrayOf(0, 14, 0, 12)) },
+            ui.text(w.intro, 14f, C.TEXT).apply { setLineSpacing(0f, 1.25f) },
+            ui.card(ui.col(*w.bullets.map { b ->
+                ui.text("•  $b", 13.5f, C.TEXT).apply { setLineSpacing(0f, 1.25f); layoutParams = ui.lp(m = intArrayOf(0, 6, 0, 0)) }
+            }.toTypedArray())).apply { layoutParams = ui.lp(m = intArrayOf(0, 14, 0, 0)) },
+            ui.text(w.policyLink, 14f, C.GREEN, true).apply {
+                layoutParams = ui.lp(m = intArrayOf(0, 16, 0, 0))
+                setOnClickListener { push { policy() } }
+            },
+            ui.text(w.consentLine, 12.5f, C.MUTED).apply { layoutParams = ui.lp(m = intArrayOf(0, 14, 0, 0)); setLineSpacing(0f, 1.2f) },
+            ui.button(w.agree) {
+                Consent.accept(this)
+                stack.clear()
+                startApp()
+            }.apply { layoutParams = ui.lp(h = ui.dp(52), m = intArrayOf(0, 16, 0, 8)) },
+            ui.button(w.disagree, false) { finish() }.apply { layoutParams = ui.lp(h = ui.dp(48)) },
+            ui.text(w.disagreeNote, 12f, C.MUTED).apply { layoutParams = ui.lp(m = intArrayOf(0, 10, 0, 0)); setLineSpacing(0f, 1.2f) }
+        )
+        return langPage(w.title, pad(body))
+    }
+
+    /** The full policy in the language the reader picked, reachable from the consent screen and from About. */
+    private fun policy(): View {
+        val v = versionName()
+        val c = ui.col(
+            langChips(consentLang) { consentLang = it; show() }.apply { layoutParams = ui.lp(m = intArrayOf(0, 0, 0, 12)) },
+            ui.text("QB MOBILE · $v", 12f, C.MUTED, false, true).apply { layoutParams = ui.lp(m = intArrayOf(0, 0, 0, 10)) }
+        )
+        Consent.policy(consentLang, v).forEach { s ->
+            c.addView(ui.text(s.heading, 15f, C.GREEN, true).apply { layoutParams = ui.lp(m = intArrayOf(0, 14, 0, 4)) })
+            c.addView(ui.text(s.body, 13.5f, C.TEXT).apply { setLineSpacing(0f, 1.3f) })
+        }
+        val title = when (consentLang) { Consent.ZH -> "隐私政策"; Consent.EN -> "Privacy policy"; else -> "سياسة الخصوصية" }
+        return langPage(title, pad(c))
     }
 
     // ---------- crash log ----------
@@ -503,7 +572,9 @@ class MainActivity : Activity() {
             hair(),
             line("الإيميل", "ebnalex@gmail.com", ltr = true) { open(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:ebnalex@gmail.com")), "مفيش تطبيق إيميل على الجهاز") },
             hair(),
-            line("GitHub", "github.com/tefaalexandria", ltr = true) { open(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/tefaalexandria")), "مفيش متصفح على الجهاز") }
+            line("GitHub", "github.com/tefaalexandria", ltr = true) { open(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/tefaalexandria")), "مفيش متصفح على الجهاز") },
+            hair(),
+            line("الخصوصية", "سياسة الخصوصية / 隐私政策") { push { policy() } }
         ), 14)
 
         val status = ui.text("", 13f, C.QB_MUTED, false, true).apply { layoutParams = ui.lp(m = intArrayOf(0, 10, 0, 0)) }

@@ -16,6 +16,14 @@ import java.io.File
 @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w411dp-h1100dp-xhdpi")
 class DatePickerTest {
+
+    /** These screens are reached after the first launch has been answered; the gate itself is ConsentTest's job. */
+    @org.junit.Before fun consented() {
+        org.robolectric.RuntimeEnvironment.getApplication()
+            .getSharedPreferences("consent", android.content.Context.MODE_PRIVATE)
+            .edit().putBoolean("accepted", true).commit()
+    }
+
     private fun settle() {
         Thread.sleep(200)
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()

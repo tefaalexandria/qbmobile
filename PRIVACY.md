@@ -1,8 +1,11 @@
 # Privacy Policy / سياسة الخصوصية - QB MOBILE
 
-Applies to versions 1.39.11 (Windows exporter) and 1.38.6 (Android app).
+Applies to versions 1.39.11 (Windows exporter) and 1.38.15 (Android app).
 
 ## English
+
+### First launch
+On the first launch the app shows a consent screen before it does anything: nothing is read, saved or sent until you press Agree. The screen carries the full policy in Arabic, Chinese and English, and a Disagree button that closes the app. You can withdraw your consent at any time by clearing the app's data in Android settings.
 
 QB MOBILE is a free, open-source Arabic Android app that opens an exported QuickBooks company file (.TEFA) and shows its reports, balances and movements, read-only and offline. Source code: https://github.com/tefaalexandria/qbmobile
 
@@ -24,6 +27,9 @@ Contact: ebnalex@gmail.com
 
 ## العربية
 
+### أول تشغيل
+أول ما التطبيق يفتح، بيظهر قبل أي حاجة شاشة موافقة: مفيش أي قراءة ولا حفظ ولا إرسال قبل ما تدوس «أوافق». الشاشة فيها نص السياسة كامل بالعربي والصيني والإنجليزي، وزرار «لا أوافق» بيقفل التطبيق. وتقدر تسحب موافقتك في أي وقت بمسح بيانات التطبيق من إعدادات أندرويد.
+
 QB MOBILE تطبيق أندرويد عربي مجاني ومفتوح المصدر بيفتح ملف شركة كويك بوكس المصدّر (.TEFA) وبيعرض التقارير والأرصدة والحركات، قراءة بس وأوفلاين. الكود: https://github.com/tefaalexandria/qbmobile
 
 ### بيانات شركتك
@@ -41,3 +47,36 @@ QB MOBILE تطبيق أندرويد عربي مجاني ومفتوح المصد�
 الإنترنت: بيستخدمه زرار فحص التحديث بس، ولما تدوس عليه بس. تثبيت الحزم: بيخلي أندرويد يعرض المثبّت بتاعه للتحديث اللي نزلته؛ وانت لسه بتأكد كل تثبيت.
 
 للتواصل: ebnalex@gmail.com
+
+
+## 中文（简体）
+
+适用于版本 1.39.11（Windows 导出程序）和 1.38.15（Android 应用）。
+
+### 首次启动
+首次启动时，应用在做任何事之前先显示同意页面：在您点击“同意”之前，不读取、不保存、不发送任何内容。页面内含阿拉伯语、中文和英文的完整隐私政策，以及关闭应用的“不同意”按钮。您可以随时在 Android 设置中清除应用数据来撤回同意。
+
+### 您的公司数据
+应用只读取您在设备上选择的 .TEFA 文件，并在本机显示。该文件包含您的 QuickBooks 公司数据（科目、客户、供应商、商品、交易和报表）。应用没有账号，也没有自己的服务器；不会上传、存储、发送或共享您的公司数据。通过本应用，您的数据不会离开您的设备。
+
+注意：.TEFA 文件本身未加密，任何获得该文件副本的人都可以打开它。请勿将文件发送给不应看到公司账目的人。
+
+### 更新检查
+应用使用互联网的唯一场合是“关于”页面上的“检查更新”按钮。您点击后，应用会读取已发布的版本信息（版本号、下载链接和 SHA-256 指纹）；如有新版本，则下载 APK，并在您确认后由 Android 安装。应用不会从您的设备发送任何信息，也不会在后台自动运行。
+
+### 统计与广告
+本应用没有统计分析、没有跟踪、没有广告，也不收集任何类型的数据，不集成任何第三方广告或统计 SDK。
+
+### 权限
+- 互联网（INTERNET）：仅用于“检查更新”按钮，且仅在您点击时使用。
+- 安装未知应用（REQUEST_INSTALL_PACKAGES）：用于让 Android 显示系统安装程序来安装已下载的更新；每次安装仍需您确认。
+- 应用不请求存储、位置、相机、通讯录、电话或短信权限。
+
+### 数据共享与第三方
+应用不向任何第三方提供、出售或转让数据。应用没有服务器，也不会把您的文件或任何使用信息发送到任何地方。
+
+### 撤回同意与删除
+您可以在 Android 系统设置中清除本应用的数据，撤回同意；清除后再次打开应用会重新显示同意页面。应用不保存您的文件副本，卸载应用即删除应用内的全部数据。
+
+### 联系方式
+邮箱：ebnalex@gmail.com

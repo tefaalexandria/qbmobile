@@ -262,6 +262,17 @@ jobs:
            "flow": [
             {
              "op": "shot",
+             "name": "00_consent"
+            },
+            {
+             "op": "tap",
+             "labels": [
+              "\u0623\u0648\u0627\u0641\u0642"
+             ],
+             "name": "00b_agree"
+            },
+            {
+             "op": "shot",
              "name": "01_home"
             },
             {
