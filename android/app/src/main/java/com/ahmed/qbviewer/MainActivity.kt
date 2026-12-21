@@ -561,7 +561,8 @@ class MainActivity : Activity() {
         val head = card(ui.col(
             logo,
             ui.text("QB MOBILE", 24f, C.QB_TEAL, true, true).apply { layoutParams = ui.lp(m = intArrayOf(0, 10, 0, 0)) },
-            ui.text("الإصدار $v", 12.5f, C.QB_MUTED, false, true).apply { layoutParams = ui.lp(m = intArrayOf(0, 3, 0, 0)) }
+            ui.text("الإصدار $v", 12.5f, C.QB_MUTED, false, true).apply { layoutParams = ui.lp(m = intArrayOf(0, 3, 0, 0)) },
+            ui.text("QB = QuickBooks. تطبيق مستقل، مش تابع لأي بنك.", 11.5f, C.QB_MUTED, false, true).apply { layoutParams = ui.lp(m = intArrayOf(0, 8, 0, 0)) }
         ), 18)
 
         val details = card(ui.col(

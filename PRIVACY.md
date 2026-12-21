@@ -1,6 +1,6 @@
 # Privacy Policy / سياسة الخصوصية - QB MOBILE
 
-Applies to versions 1.39.11 (Windows exporter) and 1.38.15 (Android app).
+Applies to versions 1.39.11 (Windows exporter) and 1.38.16 (Android app).
 
 ## English
 
@@ -8,6 +8,11 @@ Applies to versions 1.39.11 (Windows exporter) and 1.38.15 (Android app).
 On the first launch the app shows a consent screen before it does anything: nothing is read, saved or sent until you press Agree. The screen carries the full policy in Arabic, Chinese and English, and a Disagree button that closes the app. You can withdraw your consent at any time by clearing the app's data in Android settings.
 
 QB MOBILE is a free, open-source Arabic Android app that opens an exported QuickBooks company file (.TEFA) and shows its reports, balances and movements, read-only and offline. Source code: https://github.com/tefaalexandria/qbmobile
+
+### The name, and who makes the app
+The "QB" in QB MOBILE stands for QuickBooks. It is not QNB and not QIB. The app is an independent tool made by an individual developer; it is not connected to, endorsed by or representing any bank or financial institution.
+
+Developer (registered AppGallery developer name): AHMED TAWFIK HASSAN IBRAHIM SOLIMAN, Alexandria, Egypt. Contact: ebnalex@gmail.com
 
 ### Your company data
 The app reads the .TEFA file you choose on your device and displays it locally. The file contains your QuickBooks company data (accounts, customers, vendors, items, transactions and reports). The app has no account and no server of its own. It does not upload, store, send or share your company data anywhere. Your data never leaves your device through this app.
@@ -32,6 +37,11 @@ Contact: ebnalex@gmail.com
 
 QB MOBILE تطبيق أندرويد عربي مجاني ومفتوح المصدر بيفتح ملف شركة كويك بوكس المصدّر (.TEFA) وبيعرض التقارير والأرصدة والحركات، قراءة بس وأوفلاين. الكود: https://github.com/tefaalexandria/qbmobile
 
+### الاسم ومين عمل التطبيق
+حرفَي «QB» في اسم QB MOBILE اختصار QuickBooks، ومش اختصار QNB ولا QIB. التطبيق أداة مستقلة عملها مطوّر واحد، ومش تابع لأي بنك أو مؤسسة مالية ولا بيمثلها.
+
+المطوّر (الاسم المسجل في AppGallery): AHMED TAWFIK HASSAN IBRAHIM SOLIMAN — المحاسب القانوني أحمد توفيق، الإسكندرية، مصر. للتواصل: ebnalex@gmail.com
+
 ### بيانات شركتك
 التطبيق بيقرأ ملف .TEFA اللي بتختاره على جهازك وبيعرضه محليًا. الملف فيه بيانات شركة كويك بوكس (الحسابات والعملاء والموردين والأصناف والحركات والتقارير). التطبيق مفيهوش حساب ومفيش سيرفر تابع له، ومبيرفعش ولا بيخزّن ولا بيبعت ولا بيشارك بيانات شركتك في أي حتة. بياناتك مبتخرجش من جهازك عن طريق التطبيق.
 
@@ -51,7 +61,7 @@ QB MOBILE تطبيق أندرويد عربي مجاني ومفتوح المصد�
 
 ## 中文（简体）
 
-适用于版本 1.39.11（Windows 导出程序）和 1.38.15（Android 应用）。
+适用于版本 1.39.11（Windows 导出程序）和 1.38.16（Android 应用）。
 
 ### 首次启动
 首次启动时，应用在做任何事之前先显示同意页面：在您点击“同意”之前，不读取、不保存、不发送任何内容。页面内含阿拉伯语、中文和英文的完整隐私政策，以及关闭应用的“不同意”按钮。您可以随时在 Android 设置中清除应用数据来撤回同意。
@@ -77,6 +87,11 @@ QB MOBILE تطبيق أندرويد عربي مجاني ومفتوح المصد�
 
 ### 撤回同意与删除
 您可以在 Android 系统设置中清除本应用的数据，撤回同意；清除后再次打开应用会重新显示同意页面。应用不保存您的文件副本，卸载应用即删除应用内的全部数据。
+
+### 名称与开发者
+名称中的「QB」是 QuickBooks 的缩写（不是 QNB，也不是 QIB）。本应用是由个人开发者开发的独立工具，与任何银行或金融机构没有任何关系，也不代表任何银行或金融机构。
+
+开发者（AppGallery 注册的开发者名称）：AHMED TAWFIK HASSAN IBRAHIM SOLIMAN，埃及亚历山大。
 
 ### 联系方式
 邮箱：ebnalex@gmail.com
