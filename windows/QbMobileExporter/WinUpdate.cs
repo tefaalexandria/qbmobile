@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.IO.Compression;
 using System.Net.Http;
-using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -10,14 +9,14 @@ using System.Text.RegularExpressions;
 namespace QbMobileExporter;
 
 /// <summary>
-/// The Windows half of the update check, the same shape as the Android one: one published file with a version and a
-/// link, read only when he presses the button. The downloaded zip is checked against the published hash before anything
-/// is replaced, and the swap happens after this program exits, so the running exe is never overwritten under itself.
+/// The Windows updater reads the public GitHub release list. It chooses the newest release with a Windows zip, then
+/// checks the downloaded bytes against that release asset's SHA-256 before replacing the current files.
 /// </summary>
 public static class WinUpdate
 {
-    /// <summary>The published file: {"version":"1.29.0","url":"…zip","sha256":"…"}.</summary>
-    public const string UrlVersion = "https://drive.google.com/uc?export=download&id=1sxWfAYaXJtM-tiU2JBKIWeMBgJILPAr_";
+    /// <summary>GitHub releases for QB Mobile; the app selects the newest release that has the Windows zip asset.</summary>
+    public const string UrlVersion = "https://api.github.com/repos/tefaalexandria/qbmobile/releases?per_page=100";
+    static readonly Regex WindowsZipName = new(@"^qbmobile-windows-(?<version>\d+(?:\.\d+){1,3})\.zip$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     public static string Current => AppVersion.Text;
 
@@ -39,65 +38,123 @@ public static class WinUpdate
         public string Detail = "";     // what was actually seen: HTTP status, exception type, head of the body
     }
 
-    /// <summary>Reads the published file and says which of the three things happened. Never throws.</summary>
+    /// <summary>Reads GitHub releases until it finds the newest Windows asset. Never throws or trusts an unverified zip.</summary>
     public static CheckResult Check(string endpoint = UrlVersion, string? current = null)
     {
         var installed = current ?? Current;
         var r = new CheckResult { Installed = installed };
-        var got = Get(endpoint);
-        // the host sometimes answers with a page instead of the file; follow its own form once, the way the zip download does
-        if (got.Ok && LooksLikePage(got.Body))
+        const int pageSize = 100;
+        const int maxPages = 10;
+        for (var page = 1; page <= maxPages; page++)
         {
-            var next = ConfirmUrl(endpoint, got.Body);
-            if (!string.IsNullOrEmpty(next) && next != endpoint) got = Get(next);
+            var got = Get(PageUrl(endpoint, page));
+            if (!got.Ok)
+            {
+                r.Reason = "مش قادر أوصل لإصدارات GitHub";
+                r.Detail = got.Detail;
+                return r;
+            }
+            var info = ParseLatestWindowsRelease(got.Body, out var releaseCount, out var parseError);
+            if (parseError != "")
+            {
+                r.Reason = "رد GitHub مش قائمة إصدارات مفهومة";
+                r.Detail = got.Detail + "، " + parseError;
+                return r;
+            }
+            if (info != null)
+            {
+                r.Remote = info.Version;
+                if (!ValidSha(info.Sha))
+                {
+                    r.Reason = "إصدار ويندوز على GitHub مفيهوش بصمة SHA-256 صالحة";
+                    r.Detail = "الإصدار " + info.Version;
+                    return r;
+                }
+                if (!IsGitHubReleaseUrl(info.Url))
+                {
+                    r.Reason = "رابط تنزيل إصدار ويندوز مش رابط GitHub متوقع";
+                    r.Detail = info.Url;
+                    return r;
+                }
+                if (Newer(info.Version, installed))
+                {
+                    r.State = CheckState.Newer;
+                    r.Info = info;
+                }
+                else r.State = CheckState.UpToDate;
+                return r;
+            }
+            if (releaseCount < pageSize) break;
         }
-        if (!got.Ok)
-        {
-            r.Reason = "مش قادر أوصل لملف التحديث";
-            r.Detail = got.Detail;
-            return r;
-        }
-        if (LooksLikePage(got.Body))
-        {
-            r.Reason = "ملف التحديث رجع صفحة ويب مش بيانات";
-            r.Detail = got.Detail + "، أول 80 حرف: " + Head(got.Body);
-            return r;
-        }
-        string v, u, s;
-        try
-        {
-            using var doc = JsonDocument.Parse(got.Body);
-            var o = doc.RootElement;
-            v = o.TryGetProperty("version", out var ve) ? ve.GetString() ?? "" : "";
-            u = o.TryGetProperty("url", out var ue) ? ue.GetString() ?? "" : "";
-            s = o.TryGetProperty("sha256", out var se) ? se.GetString() ?? "" : "";
-        }
-        catch (Exception e)
-        {
-            r.Reason = "الرد مش بيانات مفهومة";
-            r.Detail = got.Detail + "، " + e.GetType().Name + "، أول 80 حرف: " + Head(got.Body);
-            return r;
-        }
-        if (v == "" || u == "")
-        {
-            r.Reason = "ملف التحديث ناقص (مفيش نسخة أو رابط)";
-            r.Detail = got.Detail + "، أول 80 حرف: " + Head(got.Body);
-            return r;
-        }
-        r.Remote = v;
-        if (Newer(v, installed)) { r.State = CheckState.Newer; r.Info = new Info { Version = v, Url = u, Sha = s }; }
-        else r.State = CheckState.UpToDate;
+        r.Reason = "مفيش ملف ويندوز منشور في إصدارات GitHub اللي اتفحصت";
+        r.Detail = "تم فحص حتى " + maxPages + " صفحة من سجل الإصدارات";
         return r;
     }
 
-    static bool LooksLikePage(string body) => body != null && body.TrimStart().StartsWith("<");
-
-    /// <summary>The head of a response body, for the log: one line, 80 characters at most.</summary>
-    static string Head(string body)
+    static string PageUrl(string endpoint, int page)
     {
-        if (string.IsNullOrEmpty(body)) return "(فاضي)";
-        var t = Regex.Replace(body, "\\s+", " ").Trim();
-        return t.Length <= 80 ? t : t[..80] + "…";
+        var withPage = Regex.Replace(endpoint, @"([?&])page=\d+", "${1}page=" + page, RegexOptions.IgnoreCase);
+        if (withPage != endpoint) return withPage;
+        return endpoint + (endpoint.Contains('?') ? "&" : "?") + "page=" + page;
+    }
+
+    public static Info ParseLatestWindowsRelease(string json, out int releaseCount, out string error)
+    {
+        releaseCount = 0;
+        error = "";
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array)
+            {
+                error = "الجذر مش قائمة JSON";
+                return null;
+            }
+            var releases = doc.RootElement;
+            releaseCount = releases.GetArrayLength();
+            Info best = null;
+            DateTimeOffset bestPublished = DateTimeOffset.MinValue;
+            foreach (var release in releases.EnumerateArray())
+            {
+                if (release.ValueKind != JsonValueKind.Object ||
+                    (release.TryGetProperty("draft", out var draft) && draft.ValueKind == JsonValueKind.True)) continue;
+                var published = release.TryGetProperty("published_at", out var pe) ? pe.GetString() : null;
+                var publishedAt = DateTimeOffset.TryParse(published, out var parsed) ? parsed : DateTimeOffset.MinValue;
+                if (!release.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array) continue;
+                foreach (var asset in assets.EnumerateArray())
+                {
+                    if (asset.ValueKind != JsonValueKind.Object) continue;
+                    var name = asset.TryGetProperty("name", out var ne) ? ne.GetString() ?? "" : "";
+                    var match = WindowsZipName.Match(name);
+                    if (!match.Success) continue;
+                    var url = asset.TryGetProperty("browser_download_url", out var ue) ? ue.GetString() ?? "" : "";
+                    var digest = asset.TryGetProperty("digest", out var de) ? de.GetString() ?? "" : "";
+                    if (digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase)) digest = digest[7..];
+                    var candidate = new Info { Version = match.Groups["version"].Value, Url = url, Sha = digest.Trim() };
+                    if (best == null || publishedAt > bestPublished ||
+                        (publishedAt == bestPublished && Newer(candidate.Version, best.Version)))
+                    {
+                        best = candidate;
+                        bestPublished = publishedAt;
+                    }
+                }
+            }
+            return best;
+        }
+        catch (Exception e)
+        {
+            error = e.GetType().Name + ": " + e.Message;
+            return null;
+        }
+    }
+
+    static bool ValidSha(string value) => Regex.IsMatch(value ?? "", @"\A[0-9a-fA-F]{64}\z");
+
+    static bool IsGitHubReleaseUrl(string value)
+    {
+        return Uri.TryCreate(value, UriKind.Absolute, out var uri) &&
+            uri.Scheme == Uri.UriSchemeHttps && uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) &&
+            uri.AbsolutePath.StartsWith("/tefaalexandria/qbmobile/releases/download/", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>True when the published version is ahead of the installed one, compared by number, not by text.</summary>
@@ -115,33 +172,25 @@ public static class WinUpdate
     static List<int> Parts(string v) => v.Trim().Split('.', '-', '+', ' ')
         .Where(p => p.Length > 0).Select(p => int.TryParse(new string(p.TakeWhile(char.IsDigit).ToArray()), out var n) ? n : 0).ToList();
 
-    /// <summary>Downloads the build and proves it is the published one. Returns the zip path, or null with a reason.</summary>
+    /// <summary>Downloads the selected GitHub asset and requires its published SHA-256 before returning the zip.</summary>
     public static string? Download(Info info, out string error, Action<int>? progress = null)
     {
         error = "";
+        if (info == null || !IsGitHubReleaseUrl(info.Url)) { error = "رابط التحديث مش رابط GitHub متوقع."; return null; }
+        if (!ValidSha(info.Sha)) { error = "بصمة تحديث GitHub غير صالحة."; return null; }
         try
         {
             var dir = Path.Combine(Path.GetTempPath(), "qbmobile-update-" + Guid.NewGuid().ToString("N")[..8]);
             Directory.CreateDirectory(dir);
             var zip = Path.Combine(dir, "QBMobile.zip");
-            var target = info.Url;
-            for (var attempt = 0; attempt < 3; attempt++)
+            if (!Fetch(info.Url, zip, progress)) { error = "التنزيل فشل."; return null; }
+            if (!IsZip(zip)) { error = "الملف اللي نزل مش ملف تحديث."; File.Delete(zip); return null; }
+            var got = Sha256(zip);
+            if (!string.Equals(got, info.Sha, StringComparison.OrdinalIgnoreCase))
             {
-                if (!Fetch(target, zip, progress)) { error = "التنزيل فشل."; return null; }
-                if (IsZip(zip)) break;
-                // the host answers with its virus-scan page first; the form in it names the real request
-                var html = File.ReadAllText(zip, Encoding.UTF8);
+                error = "بصمة الملف مش مطابقة للمنشور، فوقفت.";
                 File.Delete(zip);
-                var next = ConfirmUrl(target, html) ?? (target.Contains("confirm=") ? null : target + (target.Contains('?') ? "&" : "?") + "confirm=t");
-                if (next == null || next == target) { error = "الرابط مش بيرجّع ملف التحديث."; return null; }
-                target = next;
-                if (attempt == 2) { error = "الرابط مش بيرجّع ملف التحديث."; return null; }
-            }
-            if (!IsZip(zip)) { error = "الملف اللي نزل مش ملف تحديث."; return null; }
-            if (info.Sha != "")
-            {
-                var got = Sha256(zip);
-                if (!string.Equals(got, info.Sha, StringComparison.OrdinalIgnoreCase)) { error = "بصمة الملف مش مطابقة للمنشور، فوقفت."; return null; }
+                return null;
             }
             return zip;
         }
@@ -171,22 +220,6 @@ public static class WinUpdate
             return true;
         }
         catch (Exception e) { error = e.Message; return false; }
-    }
-
-    public static string ConfirmUrl(string baseUrl, string html)
-    {
-        if (string.IsNullOrWhiteSpace(html)) return null;
-        var action = Regex.Match(html, "<form[^>]*action=\"([^\"]+)\"", RegexOptions.IgnoreCase).Groups[1].Value.Replace("&amp;", "&");
-        var fields = Regex.Matches(html, "<input[^>]*type=\"hidden\"[^>]*name=\"([^\"]+)\"[^>]*value=\"([^\"]*)\"", RegexOptions.IgnoreCase);
-        if (fields.Count == 0) return null;
-        var root = action != "" ? action : baseUrl.Split('?')[0];
-        var q = new StringBuilder();
-        foreach (Match f in fields)
-        {
-            if (q.Length > 0) q.Append('&');
-            q.Append(f.Groups[1].Value).Append('=').Append(Uri.EscapeDataString(f.Groups[2].Value.Replace("&amp;", "&")));
-        }
-        return root + (root.Contains('?') ? "&" : "?") + q;
     }
 
     public static bool IsZip(string path)
@@ -233,7 +266,7 @@ public static class WinUpdate
 
     sealed class Resp { public bool Ok; public int Status; public string Body = ""; public string Detail = ""; }
 
-    /// <summary>One GET with a 20 s timeout and a single retry. Keeps the status and the exception instead of swallowing them.</summary>
+    /// <summary>One GitHub API request with a short timeout and a single retry.</summary>
     static Resp Get(string url)
     {
         var last = new Resp { Detail = "مفيش محاولة اتنفذت" };
@@ -241,8 +274,9 @@ public static class WinUpdate
         {
             try
             {
-                using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+                using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
                 http.DefaultRequestHeaders.UserAgent.ParseAdd("QBMOBILE-Windows");
+                http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
                 using var resp = http.GetAsync(url).GetAwaiter().GetResult();
                 var body = resp.Content.ReadAsStringAsync().GetAwaiter().GetResult() ?? "";
                 var status = (int)resp.StatusCode;
